@@ -1,0 +1,224 @@
+{
+  "theme": "light",
+  "archetype": "THE PERFORMANCE PRO / SOFT UTILITY HYBRID (Crisp Swiss Tactical UI with friendly human touches for shifts)",
+  "language": "pl-PL",
+  "app_name": "4STAFF",
+  "branding_concept": "4STAFF — nowoczesna, krystalicznie czysta aplikacja kadrowo-grafikowa (GIR Staff / MAPAL style) z polskim interfejsem, taktyczną czytelnością zmian i godzin, wyraźnym offline-first banerem i zero-friction obsługą na telefonie oraz desktopie.",
+  "colors": {
+    "surfaces": [
+      {
+        "name": "page",
+        "kind": "solid",
+        "bg": "#F8FAFC",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569",
+        "roles": {
+          "link": "#0284C7",
+          "error": "#DC2626",
+          "success": "#16A34A",
+          "warning": "#D97706"
+        }
+      },
+      {
+        "name": "card_panel",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#64748B",
+        "roles": {
+          "link": "#0284C7",
+          "error": "#DC2626",
+          "success": "#16A34A"
+        }
+      },
+      {
+        "name": "nav_sidebar",
+        "kind": "solid",
+        "bg": "#0F172A",
+        "on_bg": "#F8FAFC",
+        "on_bg_muted": "#94A3B8",
+        "roles": {
+          "link": "#38BDF8",
+          "error": "#F87171",
+          "success": "#4ADE80"
+        }
+      },
+      {
+        "name": "shift_active_card",
+        "kind": "solid",
+        "bg": "#EFF6FF",
+        "on_bg": "#1E3A8A",
+        "on_bg_muted": "#3B82F6",
+        "roles": {
+          "link": "#1D4ED8",
+          "error": "#B91C1C",
+          "success": "#15803D"
+        }
+      },
+      {
+        "name": "offline_banner",
+        "kind": "solid",
+        "bg": "#FEF3C7",
+        "on_bg": "#78350F",
+        "on_bg_muted": "#92400E",
+        "roles": {
+          "error": "#B45309",
+          "warning": "#92400E"
+        }
+      },
+      {
+        "name": "status_badge_pending",
+        "kind": "solid",
+        "bg": "#FEF9C3",
+        "on_bg": "#713F12",
+        "on_bg_muted": "#854D0E"
+      },
+      {
+        "name": "status_badge_approved",
+        "kind": "solid",
+        "bg": "#DCFCE7",
+        "on_bg": "#14532D",
+        "on_bg_muted": "#166534"
+      },
+      {
+        "name": "status_badge_rejected",
+        "kind": "solid",
+        "bg": "#FEE2E2",
+        "on_bg": "#7F1D1D",
+        "on_bg_muted": "#991B1B"
+      },
+      {
+        "name": "status_badge_cancelled",
+        "kind": "solid",
+        "bg": "#F1F5F9",
+        "on_bg": "#334155",
+        "on_bg_muted": "#475569"
+      }
+    ],
+    "accent": "#0284C7",
+    "on_accent": "#FFFFFF",
+    "accent_hover": "#0369A1",
+    "border_subtle": "#E2E8F0",
+    "border_strong": "#CBD5E1"
+  },
+  "typography": {
+    "font_heading": "'Outfit Variable', sans-serif",
+    "font_sans": "'Plus Jakarta Sans Variable', sans-serif",
+    "font_mono": "'JetBrains Mono Variable', monospace",
+    "scale_px": {
+      "display": 48,
+      "h1": 36,
+      "h2": 28,
+      "h3": 20,
+      "body": 16,
+      "caption": 14
+    },
+    "font_weights": {
+      "heading_bold": "font-bold",
+      "heading_black": "font-extrabold",
+      "body_regular": "font-normal",
+      "body_medium": "font-medium"
+    },
+    "tracking": {
+      "heading": "tracking-tight",
+      "overline": "tracking-wider uppercase text-xs font-semibold"
+    }
+  },
+  "entry_surfaces": {
+    "/": "dashboard view — next shift banner + weekly stats overview top, quick actions and requests feed bottom",
+    "/login": "branded split auth panel — 4STAFF hero graphic and GIR Staff sync badge left, Clerk login card right",
+    "/godziny": "calendar & week list view — week switcher top with total hours badge, shift entry cards with edit dialog",
+    "/requesty": "filter tabs header — status segmented control top, request cards with GIR sync status and approve/reject actions",
+    "/zespol": "team directory & roles editor — employee search bar top, member role cards and permissions modal",
+    "/historia": "audit log data table — search & filter bar top, chronological audit records with diff view"
+  },
+  "layout_strategy": {
+    "mobile_first": true,
+    "navigation": {
+      "mobile": "Sticky bottom tab bar with 4 core tabs (Dziś, Godziny, Requesty, Zespół) + user drawer for profile/historia/admin",
+      "desktop": "Collapsible modern dark sidebar (w-64) with 4STAFF brand mark, user role badge (Worker / Manager / Admin), navigation links, active shift quick-indicator, and sync status footer"
+    },
+    "container_padding": "p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto",
+    "spacing_scale": "Tailwind standard with generous margins: gap-4 on mobile, gap-6 on desktop"
+  },
+  "motion": {
+    "library": "motion/react",
+    "rules": {
+      "hover": "transition-colors duration-150 ease-out",
+      "dialog_and_sheet": "scale-up and fade-in with 200ms spring feel",
+      "list_stagger": "staggerChildren: 0.04s for shift and request lists",
+      "reduced_motion": "respects prefers-reduced-motion via standard tailwind transition utilities"
+    }
+  },
+  "accessibility": {
+    "wcag_compliance": "AA minimum, all normal text >= 4.5:1, interactive components >= 3:1",
+    "data_testids": {
+      "required": true,
+      "naming_convention": "kebab-case describing role (e.g. data-testid='shift-add-button', data-testid='request-filter-pending', data-testid='hours-weekly-total')"
+    },
+    "touch_targets": "minimum 44x44px for all mobile action buttons and tab icons"
+  },
+  "component_structure": {
+    "app_shell": "/app/frontend/src/App.tsx",
+    "css_entry": "/app/frontend/src/index.css",
+    "key_views": [
+      {
+        "name": "DashboardPage",
+        "path": "/app/frontend/src/pages/Dashboard.tsx",
+        "description": "Ekran 'Dziś': najbliższa zmiana (start, koniec, miejsce, stanowisko, countdown), kafelki podsumowań (godziny w tym tygodniu, wnioski oczekujące, status PWA/Offline), szybkie akcje (dodaj wpis godzin, złóż wniosek o zamianę)"
+      },
+      {
+        "name": "HoursPage",
+        "path": "/app/frontend/src/pages/Hours.tsx",
+        "description": "Ekran 'Godziny': nawigator tygodni (poprzedni / bieżący / następny), łączna suma godzin (np. 38.5h / 40h), lista zmian dzień po dniu, dialog dodawania/edycji (data, start, koniec, przerwa w min, miejsce pracy, notatka), walidacja overlapu i ujemnych godzin"
+      },
+      {
+        "name": "RequestsPage",
+        "path": "/app/frontend/src/pages/Requests.tsx",
+        "description": "Ekran 'Requesty': filtry (Wszystkie, Oczekujące, Zaakceptowane, Odrzucone), typy: Zamiana zmiany (ze współpracownikiem z listy), Urlop / Dyspozycyjność, Korekta godzin. Modal tworzenia z walidacją, dla Managera/Admina: przyciski 'Zatwierdź' / 'Odrzuć' z opcjonalnym komentarzem oraz mockiem wysyłki do GIR Staff / MAPAL"
+      },
+      {
+        "name": "TeamPage",
+        "path": "/app/frontend/src/pages/Team.tsx",
+        "description": "Ekran 'Zespół / Znajomi': lista współpracowników z działem, telefonem, statusem dostępności dzisiaj, dla Admina: szybka zmiana roli (Worker / Manager / Admin) z audit logiem"
+      },
+      {
+        "name": "AuditLogPage",
+        "path": "/app/frontend/src/pages/AuditLog.tsx",
+        "description": "Ekran 'Historia' (Audit log): tabelaryczny i kartowy widok wszystkich operacji (kto, co, kiedy, previous -> next value, request_id dla odtworzenia problemu)"
+      },
+      {
+        "name": "OfflineBanner",
+        "path": "/app/frontend/src/components/OfflineBanner.tsx",
+        "description": "Pływający lub górny baner wykrywający navigator.onLine: informuje o trybie offline, blokuje formularze zapisu i wyświetla jasny komunikat o konieczności połączenia z siecią"
+      }
+    ]
+  },
+  "image_urls": [
+    {
+      "category": "team_avatar_group",
+      "description": "Profesjonalny zespół pracowników w nowoczesnym biurze/miejscu pracy",
+      "url": "https://images.unsplash.com/photo-1576267423048-15c0040fec78?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwxfHxkaXZlcnNlJTIwY293b3JrZXJzJTIwc21pbGluZyUyMHRlYW0lMjBwb3J0cmFpdHxlbnwwfHx8fDE3OTU5MTczMjR8MA&ixlib=rb-4.1.0&q=85"
+    },
+    {
+      "category": "team_portrait_2",
+      "description": "Współpracownicy reprezentujący zróżnicowany zespół 4STAFF",
+      "url": "https://images.unsplash.com/photo-1758691736975-9f7f643d178e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwyfHxkaXZlcnNlJTIwY293b3JrZXJzJTIwc21pbGluZyUyMHRlYW0lMjBwb3J0cmFpdHxlbnwwfHx8fDE3OTU5MTczMjR8MA&ixlib=rb-4.1.0&q=85"
+    }
+  ],
+  "instructions_to_main_agent": [
+    "Użyj polskiego języka we wszystkich tekstach UI, etykietach i powiadomieniach Toast (np. 'Zapisano godziny', 'Wniosek przesłany do GIR Staff', 'Tryb Offline - zapisy zablokowane').",
+    "Zaimplementuj baner offline reagujący na zdarzenia window.addEventListener('online'/'offline') oraz navigator.onLine — gdy offline, przyciski zapisu (Submit, Zapisz, Akceptuj) muszą być wyłączone (disabled) z odpowiednim tooltipem/komunikatem.",
+    "Każda mutacja/operacja (dodanie godzin, edycja, wysłanie requestu, zmiana roli) musi zwracać Toast z Sonner zawierający czytelny komunikat oraz identyfikator operacji (np. `ID: req_9f2a8b`) do łatwego debugowania i odtworzenia.",
+    "Na urządzeniach mobilnych (poniżej md) renderuj wygodny dolny pasek zakładek (Bottom Navigation) z dużymi polami dotykowymi (min. 44px). Na desktopie (md i wyżej) wyświetl elegancki boczny panel (Sidebar) z logo 4STAFF, rolą użytkownika i przełącznikiem ról do testowania.",
+    "Wprowadź selektor aktywnego użytkownika/roli (Worker: Jan Kowalski, Manager: Anna Nowak, Admin: Piotr Wiśniewski) dla łatwego testowania wielorolowości.",
+    "Dodaj atrybuty `data-testid` do wszystkich kluczowych przycisków, pól formularzy, zakładek i kart.",
+    "Zachowaj jasny, czytelny motyw z krystalicznym kontrastem: tło #F8FAFC, karty #FFFFFF, akcenty błękitne #0284C7, ciemny grafitowy tekst #0F172A i czytelne etykiety statusów (żółty, zielony, czerwony, szary)."
+  ],
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": [
+    "Do not apply universal transition: all (it breaks transforms). Apply explicit transitions on colors, opacity, and borders.",
+    "Do not center-align the whole app container. Maintain left-aligned, natural document flow.",
+    "Use Shadcn components for forms, select dropdowns, dialogs, sheets, and tables, heavily customized with Tailwind classes.",
+    "Ensure all fonts use @fontsource-variable imports without external CDN links."
+  ]
+}
