@@ -77,13 +77,25 @@ def employee_from_token(token: str, fallback_email: str = "") -> tuple[int | Non
         name = "Wiktor Przeorek"
     return emp_id, name
 
+_http_client: httpx.AsyncClient | None = None
+_refresh_locks: dict[str, asyncio.Lock] = {}
+
+
+def _client() -> httpx.AsyncClient:
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(
+            timeout=25,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+    return _http_client
+
 
 async def gir_login(email: str, pin: str) -> dict:
     data = {"grant_type": "password", "username": email, "password": pin, "client_id": "mobile",
             "client_secret": "secret", "gir_client": "girstaff"}
     try:
-        async with httpx.AsyncClient(timeout=20) as c:
-            r = await c.post(TOKEN_URL, data=data)
+        r = await _client().post(TOKEN_URL, data=data)
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail="GIR Staff nie odpowiada. Spróbuj ponownie za chwilę.")
     if r.status_code in (400, 401):
@@ -112,17 +124,23 @@ async def get_account(user_id: str) -> dict:
 
 
 async def _refresh(acc: dict) -> dict:
-    try:
-        pin = decrypt(acc["pin_enc"])
-    except InvalidToken:  # e.g. encrypted with another environment's GIR_CRED_KEY
-        raise HTTPException(status_code=409, detail="Zapisany PIN nie jest już ważny — połącz GIR Staff ponownie.")
-    try:
-        tok = await gir_login(acc["email"], pin)
-    except HTTPException as e:
-        if e.status_code == 422:
-            raise HTTPException(status_code=409, detail="GIR Staff odrzucił zapisany PIN — połącz konto ponownie.")
-        raise
-    return await save_account(acc["user_id"], acc["email"], pin, tok)
+    uid = acc["user_id"]
+    lock = _refresh_locks.setdefault(uid, asyncio.Lock())
+    async with lock:
+        fresh = await db.gir_accounts.find_one({"user_id": uid}, {"_id": 0})
+        if fresh and fresh.get("expires_at", 0) > time.time() + 10:
+            return fresh
+        try:
+            pin = decrypt(acc["pin_enc"])
+        except InvalidToken:
+            raise HTTPException(status_code=409, detail="Zapisany PIN nie jest już ważny — połącz GIR Staff ponownie.")
+        try:
+            tok = await gir_login(acc["email"], pin)
+        except HTTPException as e:
+            if e.status_code == 422:
+                raise HTTPException(status_code=409, detail="GIR Staff odrzucił zapisany PIN — połącz konto ponownie.")
+            raise
+        return await save_account(uid, acc["email"], pin, tok)
 
 
 async def gir_call(user_id: str, method: str, url: str, *, params: dict | None = None, json_body: dict | None = None):
@@ -132,9 +150,8 @@ async def gir_call(user_id: str, method: str, url: str, *, params: dict | None =
         acc = await _refresh(acc)
     for attempt in (1, 2):
         try:
-            async with httpx.AsyncClient(timeout=25) as c:
-                r = await c.request(method, url, params=params, json=json_body,
-                                    headers={"Authorization": f"Bearer {acc['access_token']}"})
+            r = await _client().request(method, url, params=params, json=json_body,
+                                        headers={"Authorization": f"Bearer {acc['access_token']}"})
         except httpx.HTTPError:
             raise HTTPException(status_code=502, detail="GIR Staff nie odpowiada. Spróbuj ponownie za chwilę.")
         if r.status_code == 401 and attempt == 1:
