@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 from datetime import date, datetime, timezone, timedelta
@@ -121,13 +122,15 @@ async def data(date_from: str | None = Query(default=None, pattern=DATE_Q), memb
         pending = await db.schedule_diffs.find_one({"user_id": uid}, {"_id": 0}) or {}
         return GirData(shift_days=DEMO["shift_days"], attendance=DEMO["attendance"], employee_name=acc["employee_name"], fetched_at=now_iso(),
                        schedule_diffs=[d for d in pending.get("diffs", []) if d["date"] >= today_iso()], diffs_detected_at=pending.get("detected_at", ""))
-    shifts = await gir.gir_call(uid, "GET", gir.SHIFTS_URL)
-    attendance = await gir.gir_call(uid, "GET", gir.ATTENDANCE_URL, params={"dateFrom": f"{date_from}T00:00:00.000Z"})
-    acc = await gir.get_account(uid)
+    shifts, attendance, acc = await asyncio.gather(
+        gir.gir_call(uid, "GET", gir.SHIFTS_URL),
+        gir.gir_call(uid, "GET", gir.ATTENDANCE_URL, params={"dateFrom": f"{date_from}T00:00:00.000Z"}),
+        gir.get_account(uid),
+    )
     shift_days = shifts if isinstance(shifts, list) else []
     diffs, detected_at = await detect(uid, shift_days)
     out = GirData(shift_days=shift_days, attendance=attendance if isinstance(attendance, list) else [],
-                  employee_name=acc.get("employee_name", ""), fetched_at=now_iso(), schedule_diffs=diffs, diffs_detected_at=detected_at)
+                  employee_name=(acc or {}).get("employee_name", ""), fetched_at=now_iso(), schedule_diffs=diffs, diffs_detected_at=detected_at)
     await sync_shared_schedule(uid, out.employee_name, out.shift_days, out.attendance)
     return out
 
