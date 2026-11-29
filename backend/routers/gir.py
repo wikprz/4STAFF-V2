@@ -1,8 +1,8 @@
 import json
 import uuid
-from datetime import date
-from pathlib import Path
 from datetime import date, datetime, timezone, timedelta
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from lib.audit import write_audit
@@ -18,7 +18,7 @@ from routers.social import sync_shared_schedule
 
 router = APIRouter(prefix="/gir")
 DATE_Q = r"^\d{4}-\d{2}-\d{2}$"
-DEMO = json.loads((Path(__file__).parent.parent / "data" / "demo.json").read_text())  # original buildDemoData()
+DEMO = json.loads((Path(__file__).parent.parent / "data" / "demo.json").read_text())
 
 
 def _status(acc: dict | None) -> GirStatus:
@@ -33,7 +33,6 @@ async def _acc(uid: str) -> dict | None:
 
 
 def _demo_colleagues(day: str) -> list:
-    """Port of buildDemoColleagues()."""
     n = int(day[8:10])
     people = [{"Id": 2568, "ShiftStart": f"{day}T08:00:00", "ShiftEnd": f"{day}T16:00:00"},
               {"Id": 2300, "ShiftStart": f"{day}T10:00:00", "ShiftEnd": f"{day}T18:00:00"},
@@ -48,7 +47,6 @@ def _demo_colleagues(day: str) -> list:
 
 
 def _with_alias_names(segments) -> list:
-    """Original resolveColleagueName(): GIR hides some people (no Name/Surname) -> name from EMPLOYEE_ALIASES and Hidden=True."""
     if not isinstance(segments, list):
         return []
     for seg in segments:
@@ -63,7 +61,6 @@ def _with_alias_names(segments) -> list:
 
 
 async def _remember_names(segments: list) -> None:
-    """Known full names (for "Razem z Jagoda S." when a friend's profile has only a first name)."""
     seen = {}
     for seg in segments:
         for c in (seg or {}).get("Colleagues") or []:
@@ -75,7 +72,6 @@ async def _remember_names(segments: list) -> None:
 
 @router.post("/demo", response_model=GirStatus)
 async def start_demo(member: dict = Depends(current_member)):
-    """Original startDemoMode(): sample schedule, hours and requests, nothing is sent to GIR."""
     uid = member["user_id"]
     if await db.gir_accounts.find_one({"user_id": uid, "demo": {"$ne": True}}):
         raise HTTPException(status_code=409, detail="Masz połączone konto GIR Staff — odłącz je, aby włączyć tryb demo.")
@@ -115,7 +111,6 @@ async def disconnect(member: dict = Depends(current_member)):
 
 @router.get("/data", response_model=GirData)
 async def data(date_from: str | None = Query(default=None, pattern=DATE_Q), member: dict = Depends(current_member)):
-    """Schedule + attendance history (original fetchLiveGirstaffData). Default: from the 1st of last month."""
     if not date_from:
         t = date.fromisoformat(today_iso())
         y, m = (t.year, t.month - 1) if t.month > 1 else (t.year - 1, 12)
@@ -157,7 +152,6 @@ async def list_requests(date_from: str = Query(pattern=DATE_Q), date_to: str = Q
 
 @router.post("/requests", response_model=ShiftRequestsOut)
 async def send_requests(body: ShiftRequestsIn, member: dict = Depends(current_member)):
-    """One GIR NewShiftRequest per selected date (original sendShiftRequests). Idempotent per client_key."""
     uid = member["user_id"]
     prev = await db.request_batches.find_one({"user_id": uid, "client_key": body.client_key}, {"_id": 0})
     if prev:
@@ -220,19 +214,11 @@ async def colleagues(day: str = Query(pattern=DATE_Q), member: dict = Depends(cu
     if acc and acc.get("demo"):
         return _with_alias_names(_demo_colleagues(day))
 
-    @router.get("/colleagues")
-async def colleagues(day: str = Query(pattern=DATE_Q), member: dict = Depends(current_member)):
-    uid = member["user_id"]
-    acc = await _acc(uid)
-    if acc and acc.get("demo"):
-        return _with_alias_names(_demo_colleagues(day))
-
     is_past = day < today_iso()
     cached = await db.colleagues_cache.find_one({"user_id": uid, "day": day}, {"_id": 0, "segments": 1, "cached_at": 1})
     if cached and cached.get("segments"):
         if is_past:
             return _with_alias_names(cached["segments"])
-        # Dla dzisiejszych i przyszłych zmian trzymamy cache przez 6 godzin
         cached_at = cached.get("cached_at", "")
         if cached_at:
             try:
