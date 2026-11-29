@@ -182,6 +182,7 @@ local-run instructions above.
   until curl -sf -o /dev/null http://localhost:3000; do sleep 2; done
   ```
 
+
 - Status, only after a restart you triggered:
   `sudo supervisorctl status frontend backend`. Logs:
   `/var/log/supervisor/backend.err.log`, `backend.out.log`,
