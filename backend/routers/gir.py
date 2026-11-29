@@ -2,7 +2,7 @@ import json
 import uuid
 from datetime import date
 from pathlib import Path
-
+from datetime import date, datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from lib.audit import write_audit
@@ -220,16 +220,32 @@ async def colleagues(day: str = Query(pattern=DATE_Q), member: dict = Depends(cu
     if acc and acc.get("demo"):
         return _with_alias_names(_demo_colleagues(day))
 
+    @router.get("/colleagues")
+async def colleagues(day: str = Query(pattern=DATE_Q), member: dict = Depends(current_member)):
+    uid = member["user_id"]
+    acc = await _acc(uid)
+    if acc and acc.get("demo"):
+        return _with_alias_names(_demo_colleagues(day))
+
     is_past = day < today_iso()
-    if is_past:
-        cached = await db.colleagues_cache.find_one({"user_id": uid, "day": day}, {"_id": 0, "segments": 1})
-        if cached and cached.get("segments"):
+    cached = await db.colleagues_cache.find_one({"user_id": uid, "day": day}, {"_id": 0, "segments": 1, "cached_at": 1})
+    if cached and cached.get("segments"):
+        if is_past:
             return _with_alias_names(cached["segments"])
+        # Dla dzisiejszych i przyszłych zmian trzymamy cache przez 6 godzin
+        cached_at = cached.get("cached_at", "")
+        if cached_at:
+            try:
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(cached_at.replace("Z", "+00:00"))
+                if age < timedelta(hours=6):
+                    return _with_alias_names(cached["segments"])
+            except ValueError:
+                pass
 
     raw = await gir.gir_call(uid, "GET", gir.COLLEAGUES_URL, params={"date": f"{day}T00:00:00.000Z"})
     res = _with_alias_names(raw)
 
-    if is_past and isinstance(raw, list) and len(raw) > 0:
+    if isinstance(raw, list) and len(raw) > 0:
         await db.colleagues_cache.update_one(
             {"user_id": uid, "day": day},
             {"$set": {"user_id": uid, "day": day, "segments": raw, "cached_at": now_iso()}},
