@@ -59,8 +59,8 @@ export function buildTypeCode(kind: RequestKind, time: string, start: string, en
 
 export function decodeTypeOfRequest(code: string): string {
   const c = String(code || "").trim();
-  if (c === "11111") return "Praca";
-  if (c === "00000") return "Wolne";
+  if (c === "11111") return "Pracuj";
+  if (c === "00000") return "`Nie pracuj";
   if (c.startsWith("<") && c.length >= 5) return `Nie przed ${c.slice(1, 3)}:${c.slice(3, 5)}`;
   if (c.startsWith(">") && c.length >= 5) return `Nie po ${c.slice(1, 3)}:${c.slice(3, 5)}`;
   if (c.startsWith("$") && c.length >= 9) return `Zmiana ${c.slice(1, 3)}:${c.slice(3, 5)} – ${c.slice(5, 7)}:${c.slice(7, 9)}`;
@@ -170,6 +170,6 @@ export function computeBingoStats(raw: number[]): { nums: number[]; lines: numbe
 }
 
 // Jobs shown in "Kto pracuje": people who always work the same job, and people whose job varies (picked by hand per day).
-export const FIXED_COLLEAGUE_JOBS: Record<number, string> = { 2569: "1 MGR", 2568: "1 MGR", 112245: "8 KIT", 98360: "3 RUN" };
-export const CHOOSABLE_JOB_COLLEAGUES = new Set([2287, 2300]); // Sandra Proń, Monika Jędryka
+export const FIXED_COLLEAGUE_JOBS: Record<number, string> = { 2569: "1 MGR", 2568: "1 MGR", 112245: "8 KIT", 98360: "3 RUN",98346: "3 RUN" };
+export const CHOOSABLE_JOB_COLLEAGUES = new Set([2287, 2300, 2301]); // Sandra Proń, Monika Jędryka, Izabela Borowik
 export const CHOOSABLE_JOBS = ["1 MGR", "3 RUN", "7 SER"] as const;

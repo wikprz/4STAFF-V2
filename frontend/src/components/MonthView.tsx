@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Copy, ImageDown, MapPin, NotebookPen, Star, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -30,16 +30,17 @@ interface Props {
   liveCard?: boolean;
   copyText?: boolean;
   canSeeColleagues?: boolean;
+  /** Domyślnie "/gir/colleagues"; dla znajomego np. "/friends/JAGODA-4253/colleagues". */
+  colleaguesEndpoint?: string;
   testPrefix?: string;
-  /** Own view only: notes + bingo, Wrapped and PNG export. */
+  /** Own view OR shared friend notes: notes + bingo. */
   notes?: ShiftNote[];
+  /** Gdy true, notatki i bingo są tylko do podglądu (widok znajomego). */
+  readOnlyNotes?: boolean;
   ownerName?: string;
   selfId?: number | null;
-  /** Own view: live corrections / "Nie idę" / hand-added shifts (GET /live). */
   live?: LiveState;
-  /** "Razem z …" chips: own view = friends; friend view = [me as "Tobą"]. */
   overlapPeople?: Person[];
-  /** Own view: ★ favourite colleague Ids (feature favoriteColleagues), or undefined when off. */
   favorites?: number[];
 }
 
@@ -53,7 +54,6 @@ function useNow(enabled: boolean) {
   return now;
 }
 
-/** Two (or more) shifts on one day → one list card: "7 SER/8 KIT", "11:00–15:00/15:00–22:00", summed hours and pay. */
 type ListItem = MonthItem & { parts?: MonthItem[] };
 function mergeSameDay(list: MonthItem[]): ListItem[] {
   const out: ListItem[] = [];
@@ -72,8 +72,11 @@ function mergeSameDay(list: MonthItem[]): ListItem[] {
 }
 
 type Segments = { Colleagues?: GirColleague[] }[];
-const colleaguesQuery = (day: string | null) => ({
-  queryKey: ["colleagues", day], queryFn: () => apiGet<Segments>(`/gir/colleagues?day=${day}`), enabled: !!day, staleTime: 30 * 60_000,
+const colleaguesQuery = (day: string | null, endpoint = "/gir/colleagues") => ({
+  queryKey: ["colleagues", endpoint, day],
+  queryFn: () => apiGet<Segments>(`${endpoint}?day=${day}`),
+  enabled: !!day,
+  staleTime: 30 * 60_000,
 });
 function mergeColleagues(data: Segments | undefined): GirColleague[] {
   const seen = new Map<string, GirColleague>();
@@ -99,15 +102,25 @@ export interface JobTag { job: string; color: string; source: "shared" | "fixed"
 const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 const JOB_FALLBACK: Record<string, string> = { "1 MGR": "#0A84FF", "3 RUN": "#FF9F0A", "7 SER": "#D4C21A", "8 KIT": "#C00000" };
 
-function ColleaguesDialog({ day, onClose, selfId, favorites, favEnabled, myShiftDays, people }: {
-  day: string | null; onClose: () => void; selfId?: number | null; favorites: Set<number>; favEnabled: boolean; myShiftDays: GirShiftDay[]; people: Person[];
+function ColleaguesDialog({ day, endpoint, onClose, selfId, favorites, favEnabled, canPickJobs, myShiftDays, people }: {
+  day: string | null; endpoint: string; onClose: () => void; selfId?: number | null; favorites: Set<number>; favEnabled: boolean; canPickJobs: boolean; myShiftDays: GirShiftDay[]; people: Person[];
 }) {
-  const q = useQuery(colleaguesQuery(day));
+  const qc = useQueryClient();
+  const q = useQuery(colleaguesQuery(day, endpoint));
   const online = useOnline();
-  const picked = useQuery({ queryKey: ["colleague-jobs", day], queryFn: () => apiGet<ColleagueJobs>(`/colleague-jobs?day=${day}`), enabled: !!day });
+  const picked = useQuery({ queryKey: ["colleague-jobs", day], queryFn: () => apiGet<ColleagueJobs>(`/colleague-jobs?day=${day}`), enabled: !!day && canPickJobs });
   const pick = useApiMutation(({ id, job }: { id: number; job: ColleagueJobIn["job"] }) => send<ColleagueJobs>("PUT", `/colleague-jobs/${day}/${id}`, { job } satisfies ColleagueJobIn),
     { invalidate: [["colleague-jobs", day ?? ""]] });
-  // Job colours as GIR uses them (my + friends' schedules), with a fallback for the usual ones.
+  const handlePick = (id: number, job: ColleagueJobIn["job"]) => {
+    if (!day) return;
+    qc.setQueryData<ColleagueJobs>(["colleague-jobs", day], (old) => {
+      const jobs = { ...(old?.jobs ?? {}) };
+      if (job) jobs[String(id)] = job;
+      else delete jobs[String(id)];
+      return { ...(old ?? { day, jobs: {} }), day, jobs };
+    });
+    pick.mutate({ id, job });
+  };
   const colors = useMemo(() => {
     const m = new Map<string, string>(Object.entries(JOB_FALLBACK));
     for (const d of [...myShiftDays, ...people.flatMap((x) => x.shift_days)]) for (const sh of d.Shifts ?? []) if (sh.JobAbbr && sh.JobColor) m.set(sh.JobAbbr, sh.JobColor);
@@ -152,12 +165,12 @@ function ColleaguesDialog({ day, onClose, selfId, favorites, favEnabled, myShift
                 const isMe = !!selfId && c.Id === selfId, isFav = favEnabled && !isMe && favorites.has(c.Id), name = colleagueName(c);
                 const hiddenNoAlias = !!c.Hidden && !c.Alias;
                 return (
-                  <li key={`${c.Id}-${c.ShiftStart}`} className={cn("flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5", isMe ? "border-ios-blue/30 bg-ios-blue/10" : isFav ? "border-ios-orange/35 bg-ios-orange/10" : "border-white/[0.06] bg-black/40")} data-testid={`colleague-${c.Id}`}>
-                    <span className="flex min-w-0 items-center gap-3">
+                  <li key={`${c.Id}-${c.ShiftStart}`} className={cn("flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5", isMe ? "border-ios-blue/30 bg-ios-blue/10" : isFav ? "border-ios-orange/35 bg-ios-orange/10" : "border-white/[0.06] bg-black/40")} data-testid={`colleague-${c.Id}`}>
+                    <span className="flex min-w-0 flex-1 items-center gap-2.5">
                       <Avatar c={c} cls={isMe ? "border-ios-blue/60 bg-ios-blue text-white" : isFav ? "border-ios-orange/45 bg-ios-orange/20 text-ios-orange" : hiddenNoAlias ? "border-ios-orange/30 bg-ios-orange/20 text-ios-orange" : "border-white/[0.08] bg-ios-card-hover text-zinc-200"} />
-                      <span className="min-w-0">
+                      <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <span className={cn("truncate text-sm font-semibold", hiddenNoAlias && "text-ios-orange")}>{name}</span>
+                          <span className={cn("break-words text-sm leading-snug font-semibold", hiddenNoAlias && "text-ios-orange")}>{name}</span>
                           {isMe && <span className="rounded bg-ios-blue/25 px-1.5 py-0.5 text-[10px] font-bold text-ios-blue">TY</span>}
                           {isFav && <span className="rounded border border-ios-orange/30 bg-ios-orange/20 px-1.5 py-0.5 text-[10px] font-extrabold text-ios-orange">ULUBIONY</span>}
                           {c.Hidden && <span className="rounded border border-yellow-400/40 bg-yellow-400/15 px-1.5 py-0.5 text-[10px] font-extrabold text-yellow-300" data-testid={`colleague-hidden-${c.Id}`}>Ukryty</span>}
@@ -171,14 +184,14 @@ function ColleaguesDialog({ day, onClose, selfId, favorites, favEnabled, myShift
                           })()}
                           ID: {c.Id}
                         </span>
-                        {CHOOSABLE_JOB_COLLEAGUES.has(c.Id) && jobFor(c)?.source !== "shared" && (
+                        {canPickJobs && CHOOSABLE_JOB_COLLEAGUES.has(c.Id) && jobFor(c)?.source !== "shared" && (
                           <span className="mt-1 flex gap-1" role="radiogroup" aria-label="Stanowisko" data-testid={`colleague-job-toggle-${c.Id}`}>
                             {CHOOSABLE_JOBS.map((job) => {
                               const on = picked.data?.jobs[String(c.Id)] === job;
                               return (
-                                <button key={job} type="button" role="radio" aria-checked={on} disabled={!online || pick.isPending}
-                                  onClick={() => pick.mutate({ id: c.Id, job: on ? null : job })} data-testid={`colleague-job-option-${c.Id}-${job.replace(" ", "-")}`}
-                                  className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold uppercase transition-[background-color,color,opacity] duration-150", on ? "text-white" : "bg-white/[0.06] text-zinc-500 hover:text-zinc-200")}
+                                <button key={job} type="button" role="radio" aria-checked={on} disabled={!online}
+                                  onClick={() => handlePick(c.Id, on ? null : job)} data-testid={`colleague-job-option-${c.Id}-${job.replace(" ", "-")}`}
+                                  className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold uppercase transition-[background-color,color,transform] duration-100 active:scale-95", on ? "text-white" : "bg-white/[0.06] text-zinc-500 hover:text-zinc-200")}
                                   style={on ? { backgroundColor: colors.get(job) ?? "#3f3f46" } : undefined}>{job}</button>
                               );
                             })}
@@ -186,7 +199,7 @@ function ColleaguesDialog({ day, onClose, selfId, favorites, favEnabled, myShift
                         )}
                       </span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-2">
+                    <span className="flex shrink-0 items-center gap-1.5">
                       <span className="text-right font-mono text-xs text-zinc-300 font-tabular">{hhmm(c.ShiftStart ?? "")}–{hhmm(c.ShiftEnd ?? "")}</span>
                       {favEnabled && !isMe && (
                         <button type="button" aria-label={isFav ? "Usuń z ulubionych" : "Dodaj do ulubionych"} disabled={!online || toggle.isPending}
@@ -209,18 +222,20 @@ function ColleaguesDialog({ day, onClose, selfId, favorites, favEnabled, myShift
 function NoteBadge({ note, testId }: { note: ShiftNote; testId: string }) {
   const mood = SHIFT_MOODS.find((m) => m.id === note.mood);
   const bingo = computeBingoStats(note.bingo);
+  const markedCount = note.bingo.filter((n) => n !== 25).length;
   return (
     <p className="mt-1 flex flex-wrap items-center gap-1 text-[10px]" data-testid={testId}>
       {mood && <span className={cn("rounded-full border px-1.5 py-0.5 font-semibold", mood.cls)}>{mood.emoji} {mood.label}</span>}
       {note.tags.slice(0, 3).map((t) => <span key={t} className="text-accent-app">{t}</span>)}
-      {bingo.lines > 0 && <span className="text-ios-green">🎉 Bingo ×{bingo.lines}</span>}
-      {note.text && <span className="truncate text-zinc-500">„{note.text}”</span>}
+      {bingo.lines > 0 ? <span className="text-ios-green">🎉 Bingo ×{bingo.lines}</span> : markedCount > 0 ? <span className="text-zinc-400">🎯 Bingo {markedCount}/48</span> : null}
+      {note.text && <span className="break-words text-zinc-400">„{note.text}”</span>}
     </p>
   );
 }
 
 export default function MonthView(p: Props) {
   const pfx = p.testPrefix ?? "hours";
+  const endpoint = p.colleaguesEndpoint ?? "/gir/colleagues";
   const [ty, tm] = p.today.split("-").map(Number);
   const [year, setYear] = useState(ty!);
   const [month, setMonth] = useState(tm! - 1);
@@ -229,7 +244,7 @@ export default function MonthView(p: Props) {
   const [noteDay, setNoteDay] = useState<string | null>(null);
   const [imageOpen, setImageOpen] = useState(false);
   const noteMap = useMemo(() => new Map((p.notes ?? []).map((n) => [n.date, n])), [p.notes]);
-  const own = !!p.notes;
+  const own = !!p.notes && !p.readOnlyNotes;
   const now = useNow(!!p.liveCard);
   const online = useOnline();
   const overrides = useMemo(() => (own && p.live ? new Map(p.live.overrides.map((o) => [o.date, o])) : undefined), [own, p.live]);
@@ -239,7 +254,6 @@ export default function MonthView(p: Props) {
   const delOv = useApiMutation(({ day }: { day: string; msg: string }) => send<LiveState>("DELETE", `/live/overrides/${day}`), { success: (_d, v) => v.msg, invalidate: [["live"]] });
   const m = useMemo(
     () => computeMetrics(year, month, p.attendance, p.shiftDays, p.hidePay ? 0 : p.rate, { settings: p.settings, nowMs: now, overrides }),
-    // recompute every minute is enough for list state; the live card has its own ticking
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [year, month, p.attendance, p.shiftDays, p.rate, p.hidePay, p.settings, overrides, Math.floor(now / 60000)],
   );
@@ -252,9 +266,8 @@ export default function MonthView(p: Props) {
   const pastList = mergeSameDay([...m.worked, ...m.missed].sort((a, b) => b.sortKey.localeCompare(a.sortKey)));
   const items = tab === "planned" ? upcomingList : tab === "worked" ? pastList : [...upcomingList, ...pastList];
   const favSet = useMemo(() => new Set(p.favorites ?? []), [p.favorites]);
-  // ★ chips: colleagues of each shown day, only when someone is marked favourite (cached per day).
   const favDays = own && favSet.size ? [...new Set(items.filter((i) => i.type === "worked" || i.type === "planned").map((i) => i.dateKey))] : [];
-  const favQueries = useQueries({ queries: favDays.map((d) => colleaguesQuery(d)) });
+  const favQueries = useQueries({ queries: favDays.map((d) => colleaguesQuery(d, endpoint)) });
   const favsOn = (d: string) => {
     const idx = favDays.indexOf(d);
     if (idx < 0) return [];
@@ -386,7 +399,7 @@ export default function MonthView(p: Props) {
           ))}
         </ul>
       )}
-      {p.canSeeColleagues && <ColleaguesDialog day={day} onClose={() => setDay(null)} selfId={p.selfId} favorites={favSet} favEnabled={own && p.favorites !== undefined} myShiftDays={p.shiftDays} people={p.overlapPeople ?? []} />}
+      {p.canSeeColleagues && <ColleaguesDialog day={day} endpoint={endpoint} onClose={() => setDay(null)} selfId={p.selfId} favorites={favSet} favEnabled={own && p.favorites !== undefined} canPickJobs={own} myShiftDays={p.shiftDays} people={p.overlapPeople ?? []} />}
       {own && (
         <>
           <Wrapped year={year} month={month} metrics={m} selfId={p.selfId ?? null} notes={p.notes ?? []} />

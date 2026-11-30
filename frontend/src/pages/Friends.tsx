@@ -16,22 +16,74 @@ import { fmtDateShort, fmtSyncClock, hhmm, initials } from "@/lib/format";
 import type { ChatIn, ChatMessage, Friend, FriendAdd, ShareProfile, ShareUpdate } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+const SHARE_CACHE_KEY = "4staff_share_v1";
+const FRIENDS_CACHE_KEY = "4staff_friends_v1";
+
+function readCache<T>(key: string): T | undefined {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCache<T>(key: string, val: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {
+    // ignorujemy limit pamięci przeglądarki
+  }
+}
+
 const nextShift = (f: Friend, today: string) =>
   f.shift_days.flatMap((d) => d.Shifts.map((s) => s)).filter((s) => s.StartDate.slice(0, 10) >= today).sort((a, b) => a.StartDate.localeCompare(b.StartDate))[0];
 
 function ShareCard() {
   const online = useOnline();
-  const share = useQuery({ queryKey: ["share"], queryFn: () => apiGet<ShareProfile>("/share") });
-  const update = useApiMutation((b: ShareUpdate) => send<ShareProfile>("PUT", "/share", b), {
-    success: (d) => (d.enabled ? "Udostępnianie grafiku włączone" : "Udostępnianie wyłączone"), invalidate: [["share"], ["gir-data"]],
+  const share = useQuery({
+    queryKey: ["share"],
+    queryFn: async () => {
+      const res = await apiGet<ShareProfile>("/share");
+      writeCache(SHARE_CACHE_KEY, res);
+      return res;
+    },
+    initialData: () => readCache<ShareProfile>(SHARE_CACHE_KEY),
+    initialDataUpdatedAt: 0,
   });
-  const regen = useApiMutation(() => send<ShareProfile>("POST", "/share/regenerate"), { success: (d) => `Nowy kod: ${d.code}`, invalidate: [["share"]] });
-  if (share.isError) return <ErrorState error={share.error} onRetry={() => void share.refetch()} testId="share-error" />;
-  if (share.isPending) return <LoadingList rows={1} testId="share-loading" />;
-  const s = share.data;
-  const set = (patch: Partial<ShareUpdate>) => update.mutate({ enabled: s.enabled, share_pay: s.share_pay, share_hours: s.share_hours, ...patch });
+  const update = useApiMutation((b: ShareUpdate) => send<ShareProfile>("PUT", "/share", b), {
+    success: (d) => {
+      writeCache(SHARE_CACHE_KEY, d);
+      return d.enabled ? "Udostępnianie grafiku włączone" : "Udostępnianie wyłączone";
+    },
+    invalidate: [["share"], ["gir-data"]],
+  });
+  const regen = useApiMutation(() => send<ShareProfile>("POST", "/share/regenerate"), {
+    success: (d) => {
+      writeCache(SHARE_CACHE_KEY, d);
+      return `Nowy kod: ${d.code}`;
+    },
+    invalidate: [["share"]],
+  });
+  if (share.isError && !share.data) return <ErrorState error={share.error} onRetry={() => void share.refetch()} testId="share-error" />;
+  if (share.isPending && !share.data) {
+    return (
+      <section className="ios-card flex min-h-[178px] flex-col justify-center rounded-3xl p-4" data-testid="share-loading">
+        <LoadingList rows={2} />
+      </section>
+    );
+  }
+  const s = share.data!;
+  const set = (patch: Partial<ShareUpdate>) =>
+    update.mutate({
+      enabled: s.enabled,
+      share_pay: s.share_pay,
+      share_hours: s.share_hours,
+      share_notes: !!s.share_notes,
+      ...patch,
+    });
   return (
-    <section className="ios-card space-y-3 rounded-3xl p-4" data-testid="share-card">
+    <section className="ios-card min-h-[178px] space-y-3 rounded-3xl p-4" data-testid="share-card">
       <div className="flex items-center justify-between">
         <div>
           <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">Mój kod</p>
@@ -43,10 +95,15 @@ function ShareCard() {
           <Button variant="ghost" size="icon" aria-label="Nowy kod" disabled={!online || regen.isPending} onClick={() => regen.mutate(undefined)} data-testid="share-regenerate-button"><RefreshCw className="size-4" /></Button>
         </div>
       </div>
-      {([["enabled", "Udostępniaj mój grafik znajomym"], ["share_hours", "Pokazuj przepracowane godziny"], ["share_pay", "Pokazuj stawkę i zarobki"]] as const).map(([k, label]) => (
+      {([
+        ["enabled", "Udostępniaj mój grafik znajomym"],
+        ["share_hours", "Pokazuj przepracowane godziny"],
+        ["share_pay", "Pokazuj stawkę i zarobki"],
+        ["share_notes", "Pokazuj moje notatki i Shift Bingo"],
+      ] as const).map(([k, label]) => (
         <label key={k} className="flex items-center justify-between gap-3 text-sm">
           {label}
-          <Checkbox checked={s[k]} disabled={!online || update.isPending || (k !== "enabled" && !s.enabled)} onCheckedChange={(v) => set({ [k]: !!v })} data-testid={`share-toggle-${k}`} />
+          <Checkbox checked={!!s[k]} disabled={!online || update.isPending || (k !== "enabled" && !s.enabled)} onCheckedChange={(v) => set({ [k]: !!v })} data-testid={`share-toggle-${k}`} />
         </label>
       ))}
     </section>
@@ -110,7 +167,16 @@ export default function Friends() {
   const today = status.data?.today ?? "";
   const mine = useGirData(!!status.data?.connected);
   const [code, setCode] = useState("");
-  const friends = useQuery({ queryKey: ["friends"], queryFn: () => apiGet<Friend[]>("/friends") });
+  const friends = useQuery({
+    queryKey: ["friends"],
+    queryFn: async () => {
+      const res = await apiGet<Friend[]>("/friends");
+      writeCache(FRIENDS_CACHE_KEY, res);
+      return res;
+    },
+    initialData: () => readCache<Friend[]>(FRIENDS_CACHE_KEY),
+    initialDataUpdatedAt: 0,
+  });
   const add = useApiMutation((b: FriendAdd) => send<Friend>("POST", "/friends", b), { success: (f) => `Dodano znajomego: ${f.name}`, invalidate: [["friends"], ["chat"]], onDone: () => setCode("") });
   const remove = useApiMutation((c: string) => send<{ code: string }>("DELETE", `/friends/${c}`), { success: (d) => `Usunięto ${d.code}`, invalidate: [["friends"], ["chat"]] });
 
@@ -122,8 +188,8 @@ export default function Friends() {
         <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Kod znajomego, np. JAGODA-5210" className="h-11 bg-ios-card font-mono" data-testid="friend-code-input" />
         <Button type="submit" className="h-11 rounded-xl" disabled={!code.trim() || add.isPending || !online} data-testid="friend-add-button"><UserPlus className="size-4" /> Dodaj</Button>
       </form>
-      {friends.isError ? <ErrorState error={friends.error} onRetry={() => void friends.refetch()} testId="friends-error" />
-        : friends.isPending ? <LoadingList rows={2} testId="friends-loading" />
+      {friends.isError && !friends.data ? <ErrorState error={friends.error} onRetry={() => void friends.refetch()} testId="friends-error" />
+        : friends.isPending && !friends.data ? <LoadingList rows={2} testId="friends-loading" />
         : !friends.data.length ? <EmptyState title="Brak znajomych" text="Dodaj kod znajomego, żeby widzieć jego grafik." testId="friends-empty" />
         : (
           <ul className="space-y-2" data-testid="friends-list">
@@ -131,9 +197,9 @@ export default function Friends() {
               const n = f.available ? nextShift(f, today) : undefined;
               return (
                 <li key={f.code} className="ios-card flex items-center gap-3 rounded-2xl p-3.5" data-testid={`friend-${f.code}`}>
-                  <span className="flex size-10 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent-app">{initials(f.name)}</span>
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent-app">{initials(f.name)}</span>
                   <Link to={`/ekipa/${f.code}`} className="min-w-0 flex-1" data-testid={`friend-open-${f.code}`}>
-                    <p className="truncate font-semibold">{f.name}</p>
+                    <p className="break-words font-semibold">{f.name}</p>
                     <p className="text-xs text-zinc-400">{!f.available ? "Udostępnianie wyłączone" : n ? `Następna: ${fmtDateShort(n.StartDate.slice(0, 10))} ${hhmm(n.StartDate)}–${hhmm(n.EndDate)}` : "Brak zaplanowanych zmian"}</p>
                   </Link>
                   <Button variant="ghost" size="icon" aria-label={`Usuń ${f.name}`} disabled={!online || remove.isPending} onClick={() => remove.mutate(f.code)} data-testid={`friend-remove-${f.code}`}><Trash2 className="size-4" /></Button>
@@ -154,22 +220,42 @@ export function FriendSchedule() {
   const { code = "" } = useParams();
   const status = useGirStatus();
   const mine = useGirData(!!status.data?.connected);
-  const friends = useQuery({ queryKey: ["friends"], queryFn: () => apiGet<Friend[]>("/friends") });
+  const friends = useQuery({
+    queryKey: ["friends"],
+    queryFn: async () => {
+      const res = await apiGet<Friend[]>("/friends");
+      writeCache(FRIENDS_CACHE_KEY, res);
+      return res;
+    },
+    initialData: () => readCache<Friend[]>(FRIENDS_CACHE_KEY),
+    initialDataUpdatedAt: 0,
+  });
   const f = friends.data?.find((x) => x.code === code.toUpperCase());
   return (
     <div>
       <Link to="/ekipa" className="mb-3 inline-flex items-center gap-1 text-sm text-accent-app" data-testid="friend-back-link"><ArrowLeft className="size-4" /> Znajomi</Link>
-      {friends.isError ? <ErrorState error={friends.error} onRetry={() => void friends.refetch()} testId="friend-error" />
-        : friends.isPending || !status.data ? <LoadingList rows={3} testId="friend-loading" />
+      {friends.isError && !friends.data ? <ErrorState error={friends.error} onRetry={() => void friends.refetch()} testId="friend-error" />
+        : (friends.isPending && !friends.data) || !status.data ? <LoadingList rows={3} testId="friend-loading" />
         : !f ? <EmptyState title="Nie ma takiego znajomego" testId="friend-missing" />
         : !f.available ? <EmptyState title={`${f.name} wyłączył(a) udostępnianie`} testId="friend-unavailable" />
         : (
           <>
             <h1 className="text-2xl font-bold" data-testid="friend-name">{f.name}</h1>
             <p className="mb-4 text-xs text-zinc-500">Aktualizacja: {fmtSyncClock(f.updated_at)}</p>
-            <MonthView attendance={f.attendance} shiftDays={f.shift_days} rate={f.hourly_rate ?? 0} today={status.data.today}
-              hidePay={!f.share_pay} hideHours={!f.share_hours} testPrefix="friend"
-              overlapPeople={mine.data ? [{ code: "ME", name: "Tobą", attendance: mine.data.attendance, shift_days: mine.data.shift_days }] : undefined} />
+            <MonthView
+              attendance={f.attendance}
+              shiftDays={f.shift_days}
+              rate={f.hourly_rate ?? 0}
+              today={status.data.today}
+              hidePay={!f.share_pay}
+              hideHours={!f.share_hours}
+              canSeeColleagues={true}
+              colleaguesEndpoint={`/friends/${f.code}/colleagues`}
+              notes={f.share_notes ? f.notes : undefined}
+              readOnlyNotes={true}
+              testPrefix="friend"
+              overlapPeople={mine.data ? [{ code: "ME", name: "Tobą", attendance: mine.data.attendance, shift_days: mine.data.shift_days }] : undefined}
+            />
           </>
         )}
     </div>

@@ -1,20 +1,22 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import random
 import re
 import unicodedata
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from lib.auth import current_member
 from lib.context import now_iso
+from lib.dates import today_iso
 from lib.db import db
 from lib.webpush import notify_chat
 from lib import gir
-from models.staff import ChatIn, ChatMessage, ColleagueJobIn, ColleagueJobs, Favorites, Friend, FriendAdd, Settings, ShareProfile, ShareUpdate
+from models.staff import ChatIn, ChatMessage, ColleagueJobIn, ColleagueJobs, Favorites, Friend, FriendAdd, Settings, ShareProfile, ShareUpdate, ShiftNote
 
 router = APIRouter()
+DATE_Q = r"^\d{4}-\d{2}-\d{2}$"
 
 
 # ---------- settings (rate, bonuses, medicover, feature flags, theme) ----------
@@ -28,7 +30,7 @@ async def get_settings(member: dict = Depends(current_member)):
 async def put_settings(body: Settings, member: dict = Depends(current_member)):
     await db.profiles.update_one({"user_id": member["user_id"]}, {"$set": {"settings": body.model_dump()}}, upsert=True)
     share = await _share(member["user_id"])
-    if share.get("enabled"):  # rate is part of the shared snapshot when share_pay is on
+    if share.get("enabled"):
         await db.shared_schedules.update_one({"code": share["code"]},
                                              {"$set": {"hourly_rate": body.hourly_rate if share.get("share_pay") else None}})
     return body
@@ -53,7 +55,7 @@ async def _ensure_code(uid: str, name: str) -> dict:
         code = _code_for(name)
         if not await db.profiles.find_one({"share.code": code}):
             break
-    share = {"enabled": False, "share_pay": False, "share_hours": True, "code": code, "last_sync": ""}
+    share = {"enabled": False, "share_pay": False, "share_hours": True, "share_notes": False, "code": code, "last_sync": ""}
     await db.profiles.update_one({"user_id": uid}, {"$set": {"share": share}}, upsert=True)
     return share
 
@@ -66,6 +68,20 @@ async def _display_name(uid: str) -> str:
     return (u or {}).get("name", "Pracownik")
 
 
+async def _user_notes_dump(uid: str) -> list[dict]:
+    rows = await db.shift_notes.find({"user_id": uid}, {"_id": 0, "user_id": 0}).sort("date", -1).to_list(500)
+    return [ShiftNote(**r).model_dump() for r in rows]
+
+
+async def sync_shared_notes(uid: str) -> None:
+    """Aktualizuje notatki i bingo w snapshotcie znajomego, jeśli udostępnianie notatek jest włączone."""
+    share = await _share(uid)
+    if not share.get("enabled") or not share.get("code"):
+        return
+    notes = await _user_notes_dump(uid) if share.get("share_notes") else []
+    await db.shared_schedules.update_one({"code": share["code"]}, {"$set": {"share_notes": bool(share.get("share_notes")), "notes": notes}})
+
+
 async def sync_shared_schedule(uid: str, name: str, shift_days: list, attendance: list) -> None:
     """Server-side replacement for the client's syncMyScheduleToCloud()."""
     share = await _share(uid)
@@ -74,12 +90,15 @@ async def sync_shared_schedule(uid: str, name: str, shift_days: list, attendance
     settings = (await db.profiles.find_one({"user_id": uid}, {"settings": 1}) or {}).get("settings") or {}
     now = now_iso()
     acc = await db.gir_accounts.find_one({"user_id": uid}, {"employee_id": 1, "demo": 1}) or {}
+    notes = await _user_notes_dump(uid) if share.get("share_notes") else []
     await db.shared_schedules.update_one({"code": share["code"]}, {"$set": {
         "code": share["code"], "owner_id": uid, "name": name or "Znajomy",
         "employee_id": None if acc.get("demo") else acc.get("employee_id"),
         "share_pay": bool(share.get("share_pay")), "share_hours": bool(share.get("share_hours", True)),
+        "share_notes": bool(share.get("share_notes")),
         "hourly_rate": settings.get("hourly_rate", 31.40) if share.get("share_pay") else None,
         "shift_days": shift_days, "attendance": attendance if share.get("share_hours", True) else [],
+        "notes": notes,
         "updated_at": now,
     }}, upsert=True)
     await db.profiles.update_one({"user_id": uid}, {"$set": {"share.last_sync": now}})
@@ -100,11 +119,19 @@ async def put_share(body: ShareUpdate, member: dict = Depends(current_member)):
         await db.shared_schedules.delete_one({"code": share["code"]})
     else:
         settings = (await db.profiles.find_one({"user_id": uid}, {"settings": 1}) or {}).get("settings") or {}
+        notes = await _user_notes_dump(uid) if body.share_notes else []
         await db.shared_schedules.update_one({"code": share["code"]}, {
-            "$set": {"share_pay": body.share_pay, "share_hours": body.share_hours,
-                     "hourly_rate": settings.get("hourly_rate", 31.40) if body.share_pay else None},
-            "$setOnInsert": {"code": share["code"], "owner_id": uid, "name": await _display_name(uid),
-                             "shift_days": [], "attendance": [], "updated_at": now_iso()},
+            "$set": {
+                "share_pay": body.share_pay,
+                "share_hours": body.share_hours,
+                "share_notes": body.share_notes,
+                "hourly_rate": settings.get("hourly_rate", 31.40) if body.share_pay else None,
+                "notes": notes,
+            },
+            "$setOnInsert": {
+                "code": share["code"], "owner_id": uid, "name": await _display_name(uid),
+                "shift_days": [], "attendance": [], "updated_at": now_iso(),
+            },
         }, upsert=True)
     return ShareProfile(**share)
 
@@ -116,7 +143,7 @@ async def regenerate(member: dict = Depends(current_member)):
     old = share.get("code")
     await db.profiles.update_one({"user_id": uid}, {"$unset": {"share.code": ""}})
     new = await _ensure_code(uid, await _display_name(uid))
-    new.update({k: share.get(k, v) for k, v in (("enabled", False), ("share_pay", False), ("share_hours", True))})
+    new.update({k: share.get(k, v) for k, v in (("enabled", False), ("share_pay", False), ("share_hours", True), ("share_notes", False))})
     await db.profiles.update_one({"user_id": uid}, {"$set": {"share": new}})
     if old:
         snap = await db.shared_schedules.find_one({"code": old}, {"_id": 0})
@@ -127,12 +154,10 @@ async def regenerate(member: dict = Depends(current_member)):
 
 
 # ---------- saved friends ----------
-# Original FRIEND_FULL_NAME_BY_CODE: old Firebase profiles that only stored a first name.
 FRIEND_FULL_NAME_BY_CODE = {"JAGODA-4253": "Jagoda Sitarska", "ALEKSA-2067": "Aleksandra Nowak", "WIKTOR-9784": "Wiktor Duda", "ZOFIAK-3480": "Zofia Koralewska"}
 
 
 async def _full_name(code: str, name: str) -> str:
-    """Original formatFirstNameAndLastInitial fallback: unique first-name match among known colleagues / aliases."""
     if code.upper() in FRIEND_FULL_NAME_BY_CODE:
         return FRIEND_FULL_NAME_BY_CODE[code.upper()]
     parts = (name or "").split()
@@ -149,9 +174,14 @@ async def _friend(code: str, saved_name: str, snap: dict | None) -> Friend:
     if not snap:
         return Friend(code=code, name=saved_name, full_name=await _full_name(code, saved_name), available=False)
     name = snap.get("name") or saved_name
-    return Friend(code=code, name=name, full_name=await _full_name(code, name), employee_id=snap.get("employee_id"), available=True, share_pay=snap.get("share_pay", False),
-                  share_hours=snap.get("share_hours", True), hourly_rate=snap.get("hourly_rate"),
-                  updated_at=snap.get("updated_at", ""), shift_days=snap.get("shift_days", []), attendance=snap.get("attendance", []))
+    share_notes = bool(snap.get("share_notes"))
+    return Friend(
+        code=code, name=name, full_name=await _full_name(code, name), employee_id=snap.get("employee_id"),
+        available=True, share_pay=snap.get("share_pay", False), share_hours=snap.get("share_hours", True),
+        share_notes=share_notes, hourly_rate=snap.get("hourly_rate"), updated_at=snap.get("updated_at", ""),
+        shift_days=snap.get("shift_days", []), attendance=snap.get("attendance", []),
+        notes=snap.get("notes", []) if share_notes else [],
+    )
 
 
 @router.get("/friends", response_model=list[Friend])
@@ -159,6 +189,57 @@ async def list_friends(member: dict = Depends(current_member)):
     saved = await db.saved_friends.find({"user_id": member["user_id"]}, {"_id": 0}).sort("added_at", 1).to_list(200)
     snaps = {s["code"]: s for s in await db.shared_schedules.find({"code": {"$in": [f["code"] for f in saved]}}, {"_id": 0}).to_list(200)}
     return [await _friend(f["code"], f.get("name", f["code"]), snaps.get(f["code"])) for f in saved]
+
+
+def _with_alias_names(segments) -> list:
+    if not isinstance(segments, list):
+        return []
+    for seg in segments:
+        for c in (seg or {}).get("Colleagues") or []:
+            has_name = bool(str(c.get("Name") or "").strip() or str(c.get("Surname") or "").strip())
+            c["Hidden"] = not has_name
+            if not has_name and c.get("Id") in gir.EMPLOYEE_ALIASES:
+                first, _, last = gir.EMPLOYEE_ALIASES[c["Id"]].partition(" ")
+                c["Name"], c["Surname"] = first, last
+                c["Alias"] = True
+    return segments
+
+
+@router.get("/friends/{code}/colleagues")
+async def friend_colleagues(code: str, day: str = Query(pattern=DATE_Q), member: dict = Depends(current_member)):
+    """Współpracownicy znajomego na dany dzień (korzysta z jego cache/konta GIR Staff)."""
+    norm_code = code.strip().upper()
+    saved = await db.saved_friends.find_one({"user_id": member["user_id"], "code": norm_code}, {"_id": 0})
+    if not saved:
+        raise HTTPException(status_code=404, detail="Nie masz tego znajomego na liście.")
+    snap = await db.shared_schedules.find_one({"code": norm_code}, {"_id": 0, "owner_id": 1})
+    if not snap or not snap.get("owner_id"):
+        raise HTTPException(status_code=404, detail="Znajomy wyłączył udostępnianie.")
+
+    friend_uid = snap["owner_id"]
+    is_past = day < today_iso()
+    cached = await db.colleagues_cache.find_one({"user_id": friend_uid, "day": day}, {"_id": 0, "segments": 1, "cached_at": 1})
+    if cached and cached.get("segments"):
+        if is_past:
+            return _with_alias_names(cached["segments"])
+        cached_at = cached.get("cached_at", "")
+        if cached_at:
+            try:
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(cached_at.replace("Z", "+00:00"))
+                if age < timedelta(hours=6):
+                    return _with_alias_names(cached["segments"])
+            except ValueError:
+                pass
+
+    raw = await gir.gir_call(friend_uid, "GET", gir.COLLEAGUES_URL, params={"date": f"{day}T00:00:00.000Z"})
+    res = _with_alias_names(raw)
+    if isinstance(raw, list) and len(raw) > 0:
+        await db.colleagues_cache.update_one(
+            {"user_id": friend_uid, "day": day},
+            {"$set": {"user_id": friend_uid, "day": day, "segments": raw, "cached_at": now_iso()}},
+            upsert=True,
+        )
+    return res
 
 
 # ---------- manual job of colleagues with a varying job (per day) ----------
@@ -258,5 +339,5 @@ async def post_chat(body: ChatIn, background: BackgroundTasks, member: dict = De
     doc = {"id": str(uuid.uuid4()), "channel": body.channel, "sender_uid": uid, "sender_name": (await _display_name(uid))[:80],
            "sender_code": share.get("code", ""), "text": text[:300], "created_at": now_iso()}
     await db.chat_messages.insert_one(dict(doc))
-    background.add_task(notify_chat, dict(doc))  # push to phones with 4Staff closed
+    background.add_task(notify_chat, dict(doc))
     return ChatMessage(**doc, mine=True)

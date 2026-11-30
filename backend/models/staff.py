@@ -20,7 +20,7 @@ class GirStatus(BaseModel):
     employee_name: str = ""
     connected_at: str = ""
     today: str
-    imported_identities: int = 0  # Firebase identities claimed on this connect
+    imported_identities: int = 0
 
 
 class ScheduleDiff(BaseModel):
@@ -34,7 +34,7 @@ class GirData(BaseModel):
     attendance: list[dict[str, Any]]
     employee_name: str
     fetched_at: str
-    schedule_diffs: list[ScheduleDiff] = Field(default_factory=list)  # undismissed changes since the previous sync
+    schedule_diffs: list[ScheduleDiff] = Field(default_factory=list)
     diffs_detected_at: str = ""
 
 
@@ -59,7 +59,7 @@ class ShiftRequestsOut(BaseModel):
 
 class Settings(BaseModel):
     hourly_rate: float = Field(default=31.40, ge=0, le=1000)
-    bonuses: dict[str, dict[str, float]] = Field(default_factory=dict)  # "YYYY-MM" -> {bonusZl, groszki}
+    bonuses: dict[str, dict[str, float]] = Field(default_factory=dict)
     medicover_active: bool = False
     medicover_pkg: Literal["gofit", "fitmore"] = "gofit"
     features: dict[str, bool] = Field(default_factory=dict)
@@ -70,12 +70,14 @@ class Settings(BaseModel):
     push_reminder_minutes: int = Field(default=60, ge=5, le=720)
     push_schedule_diff: bool = True
     push_chat_messages: bool = True
+    push_dispo_reminder: bool = True
 
 
 class ShareProfile(BaseModel):
     enabled: bool = False
     share_pay: bool = False
     share_hours: bool = True
+    share_notes: bool = False
     code: str = ""
     last_sync: str = ""
 
@@ -84,24 +86,11 @@ class ShareUpdate(BaseModel):
     enabled: bool
     share_pay: bool
     share_hours: bool
+    share_notes: bool = False
 
 
 class FriendAdd(BaseModel):
     code: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9-]+$")
-
-
-class Friend(BaseModel):
-    code: str
-    name: str
-    full_name: str = ""  # best-known "Imię Nazwisko" (for "Razem z Jagoda S.")
-    employee_id: int | None = None  # GIR Id of the owner → their job shows in my "Kto pracuje"
-    available: bool
-    share_pay: bool = False
-    share_hours: bool = True
-    hourly_rate: Optional[float] = None
-    updated_at: str = ""
-    shift_days: list[dict[str, Any]] = Field(default_factory=list)
-    attendance: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ChatIn(BaseModel):
@@ -136,7 +125,7 @@ class PushUnsubscribeIn(BaseModel):
 
 class PushConfig(BaseModel):
     public_key: str
-    devices: int  # devices of this 4Staff account receiving pushes while the app is closed
+    devices: int
 
 
 class PushTestOut(BaseModel):
@@ -158,11 +147,26 @@ class ShiftNote(ShiftNoteIn):
     updated_at: str
 
 
+class Friend(BaseModel):
+    code: str
+    name: str
+    full_name: str = ""
+    employee_id: int | None = None
+    available: bool
+    share_pay: bool = False
+    share_hours: bool = True
+    share_notes: bool = False
+    hourly_rate: Optional[float] = None
+    updated_at: str = ""
+    shift_days: list[dict[str, Any]] = Field(default_factory=list)
+    attendance: list[dict[str, Any]] = Field(default_factory=list)
+    notes: list[ShiftNote] = Field(default_factory=list)
+
+
 HHMM_RE = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 class LiveOverrideIn(BaseModel):
-    """Live-card correction of one GIR shift (original liveShiftOverrides): changed hours or "Nie idę"."""
     absent: bool = False
     start_time: str = Field(pattern=HHMM_RE)
     end_time: str = Field(pattern=HHMM_RE)
@@ -173,7 +177,6 @@ class LiveOverride(LiveOverrideIn):
 
 
 class ManualShiftIn(BaseModel):
-    """Shift added by hand to the live card (original manualShifts, "+ Dodaj do kafelka")."""
     start_time: str = Field(pattern=HHMM_RE)
     end_time: str = Field(pattern=HHMM_RE)
     label: str = Field(default="ZASTĘPSTWO", max_length=24)
@@ -189,17 +192,16 @@ class LiveState(BaseModel):
 
 
 class Favorites(BaseModel):
-    ids: list[int]  # GIR colleague Ids marked ★ (original favoriteColleagueIds)
+    ids: list[int]
 
 
 CHOOSABLE_JOBS = Literal["1 MGR", "3 RUN", "7 SER"]
 
 
 class ColleagueJobIn(BaseModel):
-    """Manual job pick for colleagues whose job varies (Sandra Proń, Monika Jędryka); null clears it."""
     job: CHOOSABLE_JOBS | None = None
 
 
 class ColleagueJobs(BaseModel):
     day: str
-    jobs: dict[str, str]  # colleague Id (as string) → job, e.g. {"2287": "3 RUN"}
+    jobs: dict[str, str]

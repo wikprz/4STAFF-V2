@@ -5,12 +5,52 @@ import { DEFAULT_FEATURES } from "@/lib/format";
 import { notifyError, notifySuccess } from "@/lib/notify";
 import type { GirData, GirStatus, Settings } from "@/lib/types";
 
+const STATUS_CACHE_KEY = "4staff_gir_status_v1";
+const DATA_CACHE_KEY = "4staff_gir_data_v1";
+
+function readCache<T>(key: string): T | undefined {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCache<T>(key: string, val: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {
+    // ignorujemy limit pamięci przeglądarki
+  }
+}
+
 export function useGirStatus() {
-  return useQuery({ queryKey: ["gir-status"], queryFn: () => apiGet<GirStatus>("/gir/status") });
+  return useQuery({
+    queryKey: ["gir-status"],
+    queryFn: async () => {
+      const res = await apiGet<GirStatus>("/gir/status");
+      writeCache(STATUS_CACHE_KEY, res);
+      return res;
+    },
+    initialData: () => readCache<GirStatus>(STATUS_CACHE_KEY),
+    initialDataUpdatedAt: 0,
+  });
 }
 
 export function useGirData(enabled: boolean) {
-  return useQuery({ queryKey: ["gir-data"], queryFn: () => apiGet<GirData>("/gir/data"), enabled, staleTime: 60_000 });
+  return useQuery({
+    queryKey: ["gir-data"],
+    queryFn: async () => {
+      const res = await apiGet<GirData>("/gir/data");
+      writeCache(DATA_CACHE_KEY, res);
+      return res;
+    },
+    enabled,
+    staleTime: 60_000,
+    initialData: () => readCache<GirData>(DATA_CACHE_KEY),
+    initialDataUpdatedAt: 0,
+  });
 }
 
 export function useSettings() {

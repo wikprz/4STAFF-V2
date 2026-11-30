@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Loader2, Send, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Loader2, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,6 +21,37 @@ import { cn } from "@/lib/utils";
 
 const KINDS = Object.keys(REQUEST_KIND_LABELS) as RequestKind[];
 
+/**
+ * Reguła GIR Staff:
+ * W niedzielę o 23:59 zamyka się tydzień zaczynający się 8 dni później (poniedziałek za tydzień).
+ * Zwraca pierwszy otwarty dzień (YYYY-MM-DD) oraz datę najbliższego niedzielnego deadline'u.
+ */
+function getDispoWindow(today: string): { firstOpenDay: string; deadlineDay: string; targetWeekEnd: string } {
+  const [y, m, d] = today.split("-").map(Number);
+  const base = new Date(Date.UTC(y!, m! - 1, d!));
+  // 0 = niedziela, 1 = poniedziałek, ..., 6 = sobota
+  const dow = base.getUTCDay();
+  const daysUntilSunday = dow === 0 ? 0 : 7 - dow;
+
+  const deadline = new Date(base);
+  deadline.setUTCDate(base.getUTCDate() + daysUntilSunday);
+
+  // Pierwszy otwarty dzień to poniedziałek 8 dni po najbliższej niedzieli (czyli +9 od niedzieli? Nie: nd + 8 dni = kolejny poniedziałek!)
+  // Sprawdzenie: nd 29.11 + 8 dni = pon 7.12 -> chwila! W przykładzie: do nd 29.11 było na 8-14.12 (czyli nd + 9 dni = wtorek 8.12!)
+  const firstOpen = new Date(deadline);
+  firstOpen.setUTCDate(deadline.getUTCDate() + 9);
+
+  const weekEnd = new Date(firstOpen);
+  weekEnd.setUTCDate(firstOpen.getUTCDate() + 6);
+
+  const toIso = (dt: Date) => dt.toISOString().slice(0, 10);
+  return {
+    firstOpenDay: toIso(firstOpen),
+    deadlineDay: toIso(deadline),
+    targetWeekEnd: toIso(weekEnd),
+  };
+}
+
 export default function Requests() {
   const status = useGirStatus();
   if (status.isError) return <ErrorState error={status.error} onRetry={() => void status.refetch()} testId="gir-status-error" />;
@@ -31,8 +62,11 @@ export default function Requests() {
 
 function RequestsInner({ today }: { today: string }) {
   const online = useOnline();
-  const [ty, tm] = today.split("-").map(Number);
-  const [cal, setCal] = useState({ y: ty!, m: tm! - 1 });
+  const { firstOpenDay, deadlineDay, targetWeekEnd } = useMemo(() => getDispoWindow(today), [today]);
+
+  // Otwieramy kalendarz od razu na miesiącu pierwszego odblokowanego dnia
+  const [fy, fm] = firstOpenDay.split("-").map(Number);
+  const [cal, setCal] = useState({ y: fy!, m: fm! - 1 });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [kind, setKind] = useState<RequestKind>("day_off");
   const [time, setTime] = useState("15:30");
@@ -87,9 +121,18 @@ function RequestsInner({ today }: { today: string }) {
     sendMut.mutate({ dates: [...selected].sort(), type_code: code, reason: reason.trim(), client_key: clientKey });
   };
 
+  const fmtShort = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+
   return (
     <div className="space-y-5">
       <h1 className="text-3xl font-bold tracking-tight" data-testid="page-title">Wnioski</h1>
+
+      <div className="ios-card flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs text-zinc-300">
+        <Clock className="size-4 shrink-0 text-accent-app" />
+        <span>
+          Najbliższy okres: <strong className="text-white">{fmtShort(firstOpenDay)}–{fmtShort(targetWeekEnd)}</strong> · czas do <strong className="text-white">nd {fmtShort(deadlineDay)}, 23:59</strong>
+        </span>
+      </div>
 
       <section className="ios-card rounded-3xl p-4" data-testid="request-calendar">
         <div className="mb-3 flex items-center justify-between">
@@ -102,19 +145,60 @@ function RequestsInner({ today }: { today: string }) {
           {Array.from({ length: offset }).map((_, i) => <span key={`e${i}`} />)}
           {Array.from({ length: days }, (_, i) => {
             const k = ymd(cal.y, cal.m, i + 1);
-            const past = k <= today;
+            const closed = k < firstOpenDay;
             const req = sentByDate.get(k);
+            const blocked = closed || Boolean(req);
             return (
-              <button key={k} type="button" disabled={past} onClick={() => toggle(k)} data-testid={`request-day-${k}`}
-                className={cn("relative flex aspect-square items-center justify-center rounded-xl text-sm font-semibold transition-colors duration-150",
-                  past ? "text-zinc-700" : selected.has(k) ? "bg-accent-app text-white" : "bg-black/40 text-zinc-200 hover:bg-white/10")}>
-                {i + 1}
-                {req && <span className={cn("absolute bottom-1 size-1.5 rounded-full", req.State === 1 ? "bg-ios-green" : req.State === 2 ? "bg-ios-red" : "bg-ios-orange")} />}
+              <button
+                key={k}
+                type="button"
+                disabled={blocked}
+                onClick={() => toggle(k)}
+                title={
+                  closed
+                    ? `Termin na ten dzień już minął (otwarte od ${fmtShort(firstOpenDay)})`
+                    : req
+                      ? "Wniosek na ten dzień został już wysłany"
+                      : undefined
+                }
+                data-testid={`request-day-${k}`}
+                className={cn(
+                  "relative flex aspect-square items-center justify-center overflow-hidden rounded-xl text-sm font-semibold transition-colors duration-150",
+                  blocked
+                    ? "cursor-not-allowed bg-white/[0.02] text-zinc-600"
+                    : selected.has(k)
+                      ? "bg-accent-app text-white"
+                      : "bg-black/40 text-zinc-200 hover:bg-white/10",
+                )}
+              >
+                <span className={cn(blocked && "opacity-45")}>{i + 1}</span>
+                {blocked && (
+                  <X
+                    className={cn(
+                      "pointer-events-none absolute size-6 stroke-[1.75]",
+                      req ? "text-zinc-500/55" : "text-red-500/40",
+                    )}
+                    aria-hidden="true"
+                  />
+                )}
+                {req && (
+                  <span
+                    className={cn(
+                      "absolute bottom-1 size-1.5 rounded-full",
+                      req.State === 1 ? "bg-ios-green" : req.State === 2 ? "bg-ios-red" : "bg-ios-orange",
+                    )}
+                  />
+                )}
               </button>
             );
           })}
         </div>
-        <p className="mt-2 text-xs text-zinc-500" data-testid="request-selected-count">Wybrane dni: {selected.size}</p>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+          <span data-testid="request-selected-count">Wybrane dni: {selected.size}</span>
+          <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+            <X className="size-3.5 text-red-500/60" /> Termin minął / wysłane
+          </span>
+        </div>
       </section>
 
       <section className="ios-card space-y-4 rounded-3xl p-4" data-testid="request-form">
@@ -180,7 +264,7 @@ function RequestsInner({ today }: { today: string }) {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className={cn("rounded-full border px-2.5 py-0.5 text-[11px] font-semibold", meta.cls)}>{meta.label}</span>
-                      {r.State === 0 && k > today && (
+                      {r.State === 0 && k >= firstOpenDay && (
                         <Button size="sm" variant={confirmDel === k ? "destructive" : "ghost"} disabled={delMut.isPending || !online}
                           onClick={() => (confirmDel === k ? delMut.mutate(k) : setConfirmDel(k))} data-testid={`sent-request-delete-${k}`}>
                           <Trash2 className="size-3.5" />{confirmDel === k && " Usuń?"}

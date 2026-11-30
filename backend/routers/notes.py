@@ -6,6 +6,7 @@ from lib.auth import current_member
 from lib.context import now_iso
 from lib.db import db
 from models.staff import ShiftNote, ShiftNoteIn
+from routers.social import sync_shared_notes
 
 router = APIRouter(prefix="/notes")
 DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
@@ -32,6 +33,7 @@ async def save_note(day: str, body: ShiftNoteIn, member: dict = Depends(current_
     doc = {"date": day, "mood": body.mood, "text": body.text.strip(), "tags": list(dict.fromkeys(tags)),
            "bingo": _bingo(body.bingo), "updated_at": now_iso()}
     await db.shift_notes.update_one({"user_id": member["user_id"], "date": day}, {"$set": doc}, upsert=True)
+    await sync_shared_notes(member["user_id"])
     return ShiftNote(**doc)
 
 
@@ -40,4 +42,5 @@ async def delete_note(day: str, member: dict = Depends(current_member)):
     res = await db.shift_notes.delete_one({"user_id": member["user_id"], "date": day})
     if not res.deleted_count:
         raise HTTPException(status_code=404, detail="Brak notatki dla tego dnia")
+    await sync_shared_notes(member["user_id"])
     return {"date": day, "deleted": True}

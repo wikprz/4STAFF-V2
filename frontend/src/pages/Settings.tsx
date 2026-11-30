@@ -161,9 +161,14 @@ export default function SettingsPage() {
         {perm === "default" && (
           <Button variant="secondary" className="w-full" onClick={() => void requestPushPermission().then(setPerm)} data-testid="settings-push-enable">Włącz powiadomienia</Button>
         )}
-        {([["push_shift_reminder", "Przypomnienie przed zmianą"], ["push_schedule_diff", "Zmiany w grafiku"], ["push_chat_messages", "Nowe wiadomości na czacie ekipy"]] as const).map(([k, label]) => (
+        {([
+          ["push_shift_reminder", "Przypomnienie przed zmianą"],
+          ["push_schedule_diff", "Zmiany w grafiku"],
+          ["push_chat_messages", "Nowe wiadomości na czacie ekipy"],
+          ["push_dispo_reminder", "Przypomnienie o wrzuceniu dyspo (nd 23:59)"],
+        ] as const).map(([k, label]) => (
           <label key={k} className="flex items-center justify-between text-sm">{label}
-            <Checkbox checked={draft[k]} onCheckedChange={(v) => set({ [k]: !!v })} data-testid={`settings-${k.replaceAll("_", "-")}`} /></label>
+            <Checkbox checked={!!draft[k]} onCheckedChange={(v) => set({ [k]: !!v })} data-testid={`settings-${k.replaceAll("_", "-")}`} /></label>
         ))}
         {draft.push_shift_reminder && (
           <div className="flex items-center justify-between gap-3 text-sm">

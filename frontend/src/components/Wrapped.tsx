@@ -39,8 +39,10 @@ export default function Wrapped({ year, month, metrics, selfId, notes }: { year:
     const counts = new Map<string, number>();
     const days = [...new Set(metrics.worked.map((i) => i.dateKey))];
     try {
-      for (const day of days) {
-        const segs = await apiGet<{ Colleagues?: GirColleague[] }[]>(`/gir/colleagues?day=${day}`);
+      const results = await Promise.all(
+        days.map((day) => apiGet<{ Colleagues?: GirColleague[] }[]>(`/gir/colleagues?day=${day}`))
+      );
+      for (const segs of results) {
         const seen = new Set<string>();
         (Array.isArray(segs) ? segs : []).forEach((s) => (s.Colleagues ?? []).forEach((c) => {
           if (selfId != null && c.Id === selfId) return;

@@ -82,9 +82,10 @@ export interface Settings {
   push_reminder_minutes: number;
   push_schedule_diff: boolean;
   push_chat_messages: boolean;
+  push_dispo_reminder: boolean;
 }
-export interface ShareProfile { enabled: boolean; share_pay: boolean; share_hours: boolean; code: string; last_sync: string }
-export interface ShareUpdate { enabled: boolean; share_pay: boolean; share_hours: boolean }
+export interface ShareProfile { enabled: boolean; share_pay: boolean; share_hours: boolean; share_notes: boolean; code: string; last_sync: string }
+export interface ShareUpdate { enabled: boolean; share_pay: boolean; share_hours: boolean; share_notes: boolean }
 export interface FriendAdd { code: string }
 export interface Friend {
   code: string;
@@ -94,10 +95,12 @@ export interface Friend {
   available: boolean;
   share_pay: boolean;
   share_hours: boolean;
+  share_notes: boolean;
   hourly_rate: number | null;
   updated_at: string;
   shift_days: GirShiftDay[];
   attendance: GirAttendance[];
+  notes: ShiftNote[];
 }
 export interface ChatIn { channel: "team" | "friends"; text: string }
 export interface ChatMessage {
