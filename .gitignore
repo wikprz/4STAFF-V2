@@ -87,3 +87,7 @@ android-sdk/
 # overlay black-box crash/user-report dumps — session data, never history
 **/.emergent/recordings/
 .old4staff/
+frontend/src/pages/backup/v21/Friends.tsx
+frontend/src/pages/backup/Settings.tsx
+frontend/src/pages/backup/Requests.tsx
+frontend/src/pages/backup/Friends.tsx
