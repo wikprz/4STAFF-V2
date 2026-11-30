@@ -1,6 +1,7 @@
 """Server-side GIR Staff (gotogir.com) client. Credentials are stored encrypted; the access token is
 refreshed by re-logging in with the stored email + PIN whenever GIR answers 401 or the token expired."""
 
+import asyncio
 import base64
 import json
 import logging

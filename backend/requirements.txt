@@ -29,7 +29,6 @@ numpy>=1.26.0
 python-multipart>=0.0.9
 jq>=1.6.0
 typer>=0.9.0
-emergentintegrations==0.2.2
 google-auth==2.63.1
 pywebpush==2.5.0
 py-vapid==1.9.6
