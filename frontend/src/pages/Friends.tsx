@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Copy, Loader2, RefreshCw, Send, Trash2, UserPlus } from "lucide-react";
+import { ArrowLeft, Copy, RefreshCw, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -13,8 +13,7 @@ import { useApiMutation, useGirData, useGirStatus } from "@/hooks/useMe";
 import { useOnline } from "@/hooks/useOnline";
 import { apiGet, send } from "@/lib/api";
 import { fmtDateShort, fmtSyncClock, hhmm, initials } from "@/lib/format";
-import type { ChatIn, ChatMessage, Friend, FriendAdd, ShareProfile, ShareUpdate } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import type { Friend, FriendAdd, ShareProfile, ShareUpdate } from "@/lib/types";
 
 const SHARE_CACHE_KEY = "4staff_share_v1";
 const FRIENDS_CACHE_KEY = "4staff_friends_v1";
@@ -52,17 +51,11 @@ function ShareCard() {
     initialDataUpdatedAt: 0,
   });
   const update = useApiMutation((b: ShareUpdate) => send<ShareProfile>("PUT", "/share", b), {
-    success: (d) => {
-      writeCache(SHARE_CACHE_KEY, d);
-      return d.enabled ? "Udostępnianie grafiku włączone" : "Udostępnianie wyłączone";
-    },
+    success: (d) => (d.enabled ? "Udostępnianie grafiku włączone" : "Udostępnianie wyłączone"),
     invalidate: [["share"], ["gir-data"]],
   });
   const regen = useApiMutation(() => send<ShareProfile>("POST", "/share/regenerate"), {
-    success: (d) => {
-      writeCache(SHARE_CACHE_KEY, d);
-      return `Nowy kod: ${d.code}`;
-    },
+    success: (d) => `Nowy kod: ${d.code}`,
     invalidate: [["share"]],
   });
   if (share.isError && !share.data) return <ErrorState error={share.error} onRetry={() => void share.refetch()} testId="share-error" />;
@@ -79,7 +72,7 @@ function ShareCard() {
       enabled: s.enabled,
       share_pay: s.share_pay,
       share_hours: s.share_hours,
-      share_notes: !!s.share_notes,
+      share_notes: Boolean(s.share_notes),
       ...patch,
     });
   return (
@@ -103,60 +96,14 @@ function ShareCard() {
       ] as const).map(([k, label]) => (
         <label key={k} className="flex items-center justify-between gap-3 text-sm">
           {label}
-          <Checkbox checked={!!s[k]} disabled={!online || update.isPending || (k !== "enabled" && !s.enabled)} onCheckedChange={(v) => set({ [k]: !!v })} data-testid={`share-toggle-${k}`} />
+          <Checkbox
+            checked={Boolean(s[k])}
+            disabled={!online || update.isPending || (k !== "enabled" && !s.enabled)}
+            onCheckedChange={(v) => set({ [k]: !!v })}
+            data-testid={`share-toggle-${k}`}
+          />
         </label>
       ))}
-    </section>
-  );
-}
-
-function Chat() {
-  const online = useOnline();
-  const [channel, setChannel] = useState<ChatIn["channel"]>("team");
-  const [text, setText] = useState("");
-  const endRef = useRef<HTMLDivElement>(null);
-  const chat = useQuery({ queryKey: ["chat", channel], queryFn: () => apiGet<ChatMessage[]>(`/chat?channel=${channel}`), refetchInterval: 10_000 });
-  const post = useApiMutation((b: ChatIn) => send<ChatMessage>("POST", "/chat", b), { invalidate: [["chat"]], onDone: () => setText("") });
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "nearest" });
-  }, [chat.data?.length]);
-  return (
-    <section className="ios-card rounded-3xl p-4" data-testid="chat-card">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="font-bold">Czat ekipy</h2>
-        <div className="flex rounded-full bg-black/40 p-1">
-          {(["team", "friends"] as const).map((c) => (
-            <button key={c} onClick={() => setChannel(c)} data-testid={`chat-filter-${c}`}
-              className={cn("rounded-full px-3 py-1 text-xs font-semibold transition-colors duration-150", channel === c ? "bg-accent-app text-white" : "text-zinc-400")}>
-              {c === "team" ? "Wszyscy" : "Znajomi"}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="mb-2 flex flex-wrap gap-1.5">
-        <button type="button" disabled={post.isPending || !online} onClick={() => post.mutate({ channel, text: "Zwalniam się" })} data-testid="chat-quick-zwalniam"
-          className="rounded-full border border-white/[0.08] bg-white/[0.06] px-3 py-1 text-[11px] font-semibold text-zinc-200 transition-[background-color,transform] duration-150 hover:bg-white/[0.12] active:scale-95">🏃 Zwalniam się</button>
-      </div>
-      <div className="max-h-80 space-y-2 overflow-y-auto pr-1" data-testid="chat-messages">
-        {chat.isError ? <ErrorState error={chat.error} testId="chat-error" /> : chat.isPending ? <LoadingList rows={2} testId="chat-loading" />
-          : !chat.data.length ? <p className="py-6 text-center text-xs text-zinc-500" data-testid="chat-empty">Brak wiadomości — napisz pierwszą.</p>
-          : chat.data.map((m) => (
-            <div key={m.id} className={cn("flex", m.mine && "justify-end")} data-testid={`chat-message-${m.id}`}>
-              <div className={cn("max-w-[80%] rounded-2xl px-3 py-2 text-sm", m.mine ? "bg-accent-app text-white" : "bg-black/50")}>
-                {!m.mine && <p className="text-[11px] font-semibold text-accent-app">{m.sender_name}</p>}
-                <p className="break-words whitespace-pre-wrap">{m.text}</p>
-                <p className={cn("mt-0.5 text-[10px]", m.mine ? "text-white/70" : "text-zinc-500")}>{fmtSyncClock(m.created_at)}</p>
-              </div>
-            </div>
-          ))}
-        <div ref={endRef} />
-      </div>
-      <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim() && !post.isPending && online) post.mutate({ channel, text: text.trim() }); }}>
-        <Input value={text} maxLength={300} onChange={(e) => setText(e.target.value)} placeholder={online ? "Napisz wiadomość…" : "Offline — wysyłanie zablokowane"} className="h-10 bg-black/40" data-testid="chat-input" />
-        <Button type="submit" size="icon" className="size-10 rounded-xl" disabled={!text.trim() || post.isPending || !online} aria-label="Wyślij" data-testid="chat-send-button">
-          {post.isPending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-        </Button>
-      </form>
     </section>
   );
 }
@@ -177,8 +124,8 @@ export default function Friends() {
     initialData: () => readCache<Friend[]>(FRIENDS_CACHE_KEY),
     initialDataUpdatedAt: 0,
   });
-  const add = useApiMutation((b: FriendAdd) => send<Friend>("POST", "/friends", b), { success: (f) => `Dodano znajomego: ${f.name}`, invalidate: [["friends"], ["chat"]], onDone: () => setCode("") });
-  const remove = useApiMutation((c: string) => send<{ code: string }>("DELETE", `/friends/${c}`), { success: (d) => `Usunięto ${d.code}`, invalidate: [["friends"], ["chat"]] });
+  const add = useApiMutation((b: FriendAdd) => send<Friend>("POST", "/friends", b), { success: (f) => `Dodano znajomego: ${f.name}`, invalidate: [["friends"]], onDone: () => setCode("") });
+  const remove = useApiMutation((c: string) => send<{ code: string }>("DELETE", `/friends/${c}`), { success: (d) => `Usunięto ${d.code}`, invalidate: [["friends"]] });
 
   return (
     <div className="space-y-5">
@@ -197,9 +144,9 @@ export default function Friends() {
               const n = f.available ? nextShift(f, today) : undefined;
               return (
                 <li key={f.code} className="ios-card flex items-center gap-3 rounded-2xl p-3.5" data-testid={`friend-${f.code}`}>
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent-app">{initials(f.name)}</span>
+                  <span className="flex size-10 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent-app">{initials(f.name)}</span>
                   <Link to={`/ekipa/${f.code}`} className="min-w-0 flex-1" data-testid={`friend-open-${f.code}`}>
-                    <p className="break-words font-semibold">{f.name}</p>
+                    <p className="truncate font-semibold">{f.name}</p>
                     <p className="text-xs text-zinc-400">{!f.available ? "Udostępnianie wyłączone" : n ? `Następna: ${fmtDateShort(n.StartDate.slice(0, 10))} ${hhmm(n.StartDate)}–${hhmm(n.EndDate)}` : "Brak zaplanowanych zmian"}</p>
                   </Link>
                   <Button variant="ghost" size="icon" aria-label={`Usuń ${f.name}`} disabled={!online || remove.isPending} onClick={() => remove.mutate(f.code)} data-testid={`friend-remove-${f.code}`}><Trash2 className="size-4" /></Button>
@@ -211,7 +158,6 @@ export default function Friends() {
       {today && friends.data && (
         <FriendsCompare today={today} myName={status.data?.employee_name ?? ""} myAttendance={mine.data?.attendance ?? []} myShiftDays={mine.data?.shift_days ?? []} friends={friends.data} />
       )}
-      <Chat />
     </div>
   );
 }
@@ -249,11 +195,11 @@ export function FriendSchedule() {
               today={status.data.today}
               hidePay={!f.share_pay}
               hideHours={!f.share_hours}
-              canSeeColleagues={true}
-              colleaguesEndpoint={`/friends/${f.code}/colleagues`}
-              notes={f.share_notes ? f.notes : undefined}
-              readOnlyNotes={true}
               testPrefix="friend"
+              notes={f.notes ?? []}
+              readOnlyNotes
+			  canSeeColleagues
+              colleaguesEndpoint={`/friends/${encodeURIComponent(f.code)}/colleagues`}
               overlapPeople={mine.data ? [{ code: "ME", name: "Tobą", attendance: mine.data.attendance, shift_days: mine.data.shift_days }] : undefined}
             />
           </>

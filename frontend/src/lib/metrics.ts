@@ -1,6 +1,6 @@
-// Port of computeMetrics() from the original hours.js (without manual shifts / live overrides — removed 1:1 scope).
+// Port of computeMetrics() from the original hours.js with manualShifts ("DODATKOWA ZMIANA") support.
 import { dateKey, hhmm, MEDICOVER_PACKAGES } from "./format";
-import type { GirAttendance, GirShiftDay, LiveOverride, Settings } from "./types";
+import type { GirAttendance, GirShiftDay, LiveOverride, ManualShift, Settings } from "./types";
 
 export interface MonthItem {
   type: "worked" | "planned" | "missed" | "removed";
@@ -21,13 +21,17 @@ export interface MonthItem {
   edited?: boolean;
   origStart?: string;
   origEnd?: string;
+  /** Hand-added shift ("DODATKOWA ZMIANA") shown with a clear badge and plus in hours/pay. */
+  isManual?: boolean;
 }
 
 export interface Metrics {
   workedSeconds: number;
   plannedSeconds: number;
+  manualPlannedSeconds: number;
   earnedPay: number;
   plannedPay: number;
+  manualPlannedPay: number;
   bonusZl: number;
   groszkiZl: number;
   groszki: number;
@@ -47,7 +51,12 @@ export function computeMetrics(
   attendance: GirAttendance[],
   shiftDays: GirShiftDay[],
   rate: number,
-  opts: { settings?: Settings; nowMs: number; overrides?: Map<string, LiveOverride> },
+  opts: {
+    settings?: Settings;
+    nowMs: number;
+    overrides?: Map<string, LiveOverride>;
+    manualShifts?: ManualShift[];
+  },
 ): Metrics {
   const inMonth = (k: string) => {
     const d = new Date(k + "T12:00:00");
@@ -65,24 +74,41 @@ export function computeMetrics(
     const brk = (rec.Breaks ?? []).reduce((a, b) => a + (Number(b.TotalTime) || 0), 0);
     workedSeconds += net;
     worked.push({
-      type: "worked", key: `w-${rec.EntryDate}`, dateKey: k, sortKey: rec.EntryDate || `${k}T00:00:00`,
-      start: hhmm(rec.EntryDate), end: hhmm(rec.ExitDate), durationSec: net, breakSec: brk,
-      unit: rec.UnitName || "", job: "", jobColor: "#30D158", pay: (net / 3600) * rate,
+      type: "worked",
+      key: `w-${rec.EntryDate}`,
+      dateKey: k,
+      sortKey: rec.EntryDate || `${k}T00:00:00`,
+      start: hhmm(rec.EntryDate),
+      end: hhmm(rec.ExitDate),
+      durationSec: net,
+      breakSec: brk,
+      unit: rec.UnitName || "",
+      job: "",
+      jobColor: "#30D158",
+      pay: (net / 3600) * rate,
     });
   }
+
   let plannedSeconds = 0;
+  let manualPlannedSeconds = 0;
+  let manualPlannedPay = 0;
   const planned: MonthItem[] = [];
   const missed: MonthItem[] = [];
   const upcoming: MonthItem[] = [];
   const removed: MonthItem[] = [];
+  const scheduledDates = new Set<string>();
+
   for (const day of shiftDays) {
     const k = dateKey(day.BusinessDate);
-    if (!k || !Array.isArray(day.Shifts) || !day.Shifts.length || workedDates.has(k)) continue;
+    if (!k || !Array.isArray(day.Shifts) || !day.Shifts.length) continue;
+    scheduledDates.add(k);
+    if (workedDates.has(k)) continue;
     const ov = opts.overrides?.get(k);
     for (const s of day.Shifts) {
       let startMs = new Date(s.StartDate).getTime();
       let endMs = new Date(s.EndDate).getTime();
-      let start = hhmm(s.StartDate), end = hhmm(s.EndDate);
+      let start = hhmm(s.StartDate);
+      let end = hhmm(s.EndDate);
       const edited = !!ov && !ov.absent;
       if (edited) {
         const ts = shiftTimestamps(k, ov.start_time, ov.end_time);
@@ -92,10 +118,23 @@ export function computeMetrics(
       const absent = !!ov?.absent;
       const isMissed = !absent && !isNaN(endMs) && endMs < opts.nowMs;
       const item: MonthItem = {
-        type: absent ? "removed" : isMissed ? "missed" : "planned", key: `s-${s.Id}-${s.StartDate}`, dateKey: k, sortKey: s.StartDate || `${k}T00:00:00`,
-        start, end, startIso: edited ? new Date(startMs).toISOString() : s.StartDate, endIso: edited ? new Date(endMs).toISOString() : s.EndDate, durationSec: dur, breakSec: 0,
-        unit: s.UnitDescription || "", job: s.JobAbbr || s.JobDescription || "ZMIANA", jobColor: s.JobColor || "#0A84FF",
-        pay: isMissed || absent ? 0 : (dur / 3600) * rate, edited, origStart: hhmm(s.StartDate), origEnd: hhmm(s.EndDate),
+        type: absent ? "removed" : isMissed ? "missed" : "planned",
+        key: `s-${s.Id}-${s.StartDate}`,
+        dateKey: k,
+        sortKey: s.StartDate || `${k}T00:00:00`,
+        start,
+        end,
+        startIso: edited ? new Date(startMs).toISOString() : s.StartDate,
+        endIso: edited ? new Date(endMs).toISOString() : s.EndDate,
+        durationSec: dur,
+        breakSec: 0,
+        unit: s.UnitDescription || "",
+        job: s.JobAbbr || s.JobDescription || "ZMIANA",
+        jobColor: s.JobColor || "#0A84FF",
+        pay: isMissed || absent ? 0 : (dur / 3600) * rate,
+        edited,
+        origStart: hhmm(s.StartDate),
+        origEnd: hhmm(s.EndDate),
       };
       if (absent) {
         if (inMonth(k)) removed.push(item);
@@ -110,6 +149,46 @@ export function computeMetrics(
       }
     }
   }
+
+  // Hand-added shifts ("DODATKOWA ZMIANA"): hidden automatically once GIR has attendance or an official shift on that day.
+  for (const mShift of opts.manualShifts ?? []) {
+    const k = mShift.date;
+    if (!k || workedDates.has(k) || scheduledDates.has(k)) continue;
+    const ts = shiftTimestamps(k, mShift.start_time, mShift.end_time);
+    if (!ts || ts.endMs <= ts.startMs) continue;
+    const dur = (ts.endMs - ts.startMs) / 1000;
+    const isMissed = ts.endMs < opts.nowMs;
+    const itemPay = isMissed ? 0 : (dur / 3600) * rate;
+    const item: MonthItem = {
+      type: isMissed ? "missed" : "planned",
+      key: `manual-${k}`,
+      dateKey: k,
+      sortKey: `${k}T${mShift.start_time}:00`,
+      start: mShift.start_time,
+      end: mShift.end_time,
+      startIso: new Date(ts.startMs).toISOString(),
+      endIso: new Date(ts.endMs).toISOString(),
+      durationSec: dur,
+      breakSec: 0,
+      unit: "Dodana ręcznie",
+      job: `DODANA · ${mShift.label || "ZASTĘPSTWO"}`,
+      jobColor: "#30D158",
+      pay: itemPay,
+      isManual: true,
+    };
+    if (isMissed) {
+      if (inMonth(k)) missed.push(item);
+    } else {
+      upcoming.push(item);
+      if (inMonth(k)) {
+        plannedSeconds += dur;
+        manualPlannedSeconds += dur;
+        manualPlannedPay += itemPay;
+        planned.push(item);
+      }
+    }
+  }
+
   const st = opts.settings;
   const features = st?.features ?? {};
   const monthKey = `${year}-${String(month + 1).padStart(2, "0")}`;
@@ -125,10 +204,23 @@ export function computeMetrics(
   const desc = (a: MonthItem, b: MonthItem) => b.sortKey.localeCompare(a.sortKey);
   const asc = (a: MonthItem, b: MonthItem) => a.sortKey.localeCompare(b.sortKey);
   return {
-    workedSeconds, plannedSeconds, earnedPay: workedH * rate, plannedPay: plannedH * rate,
-    bonusZl, groszkiZl, groszki, medicoverDeduction, extraPay,
+    workedSeconds,
+    plannedSeconds,
+    manualPlannedSeconds,
+    earnedPay: workedH * rate,
+    plannedPay: plannedH * rate,
+    manualPlannedPay,
+    bonusZl,
+    groszkiZl,
+    groszki,
+    medicoverDeduction,
+    extraPay,
     totalPay: Math.max(0, (workedH + plannedH) * rate + extraPay),
-    worked: worked.sort(desc), planned: planned.sort(asc), missed: missed.sort(desc), removed: removed.sort(asc), upcoming: upcoming.sort(asc),
+    worked: worked.sort(desc),
+    planned: planned.sort(asc),
+    missed: missed.sort(desc),
+    removed: removed.sort(asc),
+    upcoming: upcoming.sort(asc),
   };
 }
 
@@ -177,11 +269,18 @@ export function boundsLabel(iv: Interval[]): string {
   if (!iv.length) return "";
   return `${mm(Math.min(...iv.map((i) => i.startMin)))}–${mm(Math.max(...iv.map((i) => i.endMin)))}`;
 }
-/** "Maciej Jankowski" → "Maciej J." (original formatFirstNameAndLastInitial). */
-export function shortName(full: string): string {
-  const parts = full.replace(/\(Demo\)/gi, "").trim().split(/\s+/).filter(Boolean);
+const KNOWN_NAMES_BY_ID: Record<number, string> = {
+  113776: "Wiktor Duda",
+};
+
+/** "Maciej Janiszewski" → "Maciej J." (original formatFirstNameAndLastInitial). */
+export function shortName(full: string, employeeId?: number | null): string {
+  const fromId = employeeId != null ? KNOWN_NAMES_BY_ID[employeeId] : undefined;
+  const resolved = fromId || full;
+  const parts = resolved.replace(/\(Demo\)/gi, "").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "Pracownik";
   const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  if (parts.length === 1 && cap(parts[0]!) === "Wiktor") return "Wiktor D.";
   return parts.length > 1 ? `${cap(parts[0]!)} ${parts[parts.length - 1]!.charAt(0).toUpperCase()}.` : cap(parts[0]!);
 }
 export interface Person { code: string; name: string; full_name?: string; employee_id?: number | null; attendance: GirAttendance[]; shift_days: GirShiftDay[] }
@@ -193,7 +292,7 @@ export function overlapsOn(myAttendance: GirAttendance[], myShiftDays: GirShiftD
   for (const p of people) {
     const theirs = intervalsOn(p.attendance, p.shift_days, day);
     const minutes = overlapMinutes(mine, theirs);
-    if (minutes > 0) out.push({ code: p.code, firstName: p.code === "ME" ? p.name : shortName(p.full_name || p.name), label: boundsLabel(p.code === "ME" ? mine : theirs), minutes });
+    if (minutes > 0) out.push({ code: p.code, firstName: p.code === "ME" ? p.name : shortName(p.full_name || p.name, p.employee_id), label: boundsLabel(p.code === "ME" ? mine : theirs), minutes });
   }
   return out;
 }

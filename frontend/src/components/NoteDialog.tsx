@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 export default function NoteDialog({ day, note, onClose }: { day: string | null; note?: ShiftNote; onClose: () => void }) {
   return (
     <Dialog open={!!day} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="ios-card max-h-[92dvh] overflow-y-auto sm:max-w-lg" data-testid="note-dialog">
+      <DialogContent className="ios-card max-h-[92dvh] w-[calc(100vw-1.5rem)] overflow-x-hidden overflow-y-auto sm:max-w-lg" data-testid="note-dialog">
         {day && <NoteForm day={day} note={note} onClose={onClose} />}
       </DialogContent>
     </Dialog>
@@ -67,14 +67,14 @@ function NoteForm({ day, note, onClose }: { day: string; note?: ShiftNote; onClo
         <span className="flex items-center gap-2"><Grid3x3 className="size-4 text-accent-app" /> Bingo zmiany</span>
         <span className="text-xs text-zinc-400" data-testid="note-bingo-summary">{stats.nums.length}/49 · linie: {stats.lines}{stats.lines > 0 && " 🎉"}</span>
       </button>
-      {showBingo && (
-        <div className="grid grid-cols-7 gap-1" data-testid="bingo-grid">
+{showBingo && (
+        <div className="grid grid-cols-7 gap-0.5 sm:gap-1" data-testid="bingo-grid">
           {SHIFT_BINGO_ITEMS.map((b) => {
             const on = stats.nums.includes(b.num);
             return (
               <button key={b.num} type="button" title={b.label} onClick={() => toggleNum(b.num)} data-testid={`bingo-cell-${b.num}`}
-                className={cn("flex aspect-square items-center justify-center rounded-lg border p-0.5 text-center text-[8px] leading-tight font-semibold transition-colors duration-150 sm:text-[9px]",
-                  stats.winning.has(b.num) ? "border-amber-400 bg-amber-400/25 text-amber-100 shadow-[0_0_10px_rgba(251,191,36,0.35)]"
+                className={cn("flex min-h-[52px] items-center justify-center overflow-hidden rounded-md border p-0.5 text-center text-[7px] leading-[1.08] font-semibold break-words hyphens-auto transition-colors duration-150 sm:aspect-square sm:min-h-0 sm:rounded-lg sm:p-1 sm:text-[9px] sm:leading-tight",
+                  stats.winning.has(b.num) ? "border-amber-400 bg-amber-400/25 text-amber-100 shadow-[0_0_8px_rgba(251,191,36,0.3)]"
                     : b.isFree ? "border-ios-green bg-ios-green/25 text-white" : on ? "border-accent-app bg-accent-soft text-white" : "border-white/10 bg-black/40 text-zinc-400",
                   b.isFree && "cursor-default")}>
                 {b.isFree ? "FREE" : b.label}

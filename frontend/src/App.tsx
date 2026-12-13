@@ -7,6 +7,7 @@ import Hours from "@/pages/Hours";
 import Requests from "@/pages/Requests";
 import Friends, { FriendSchedule } from "@/pages/Friends";
 import SettingsPage from "@/pages/Settings";
+import AdminPage from "@/pages/Admin";
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
 export default function App() {
@@ -22,6 +23,7 @@ export default function App() {
             <Route path="/ekipa" element={<Friends />} />
             <Route path="/ekipa/:code" element={<FriendSchedule />} />
             <Route path="/ustawienia" element={<SettingsPage />} />
+            <Route path="/admin" element={<AdminPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

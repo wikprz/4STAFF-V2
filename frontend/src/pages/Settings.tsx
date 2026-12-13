@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
-import { Bell, Loader2, LogOut, Unlink } from "lucide-react";
+import AccentColorWheel from "@/components/AccentColorWheel";
+import { XMAS_LIGHTS_EVENT, XMAS_LIGHTS_STORAGE_KEY, getChristmasLightsEnabled, isDecemberNow } from "@/components/AppShell";
 import { useClerk } from "@clerk/react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { isAdminEmail } from "@/pages/Admin";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Bell, BookOpen, Loader2, LogOut, Sparkles, Unlink } from "lucide-react";
+import { ChangelogModal, GuideModal, LATEST_CHANGELOG_VERSION, hasUnreadChangelog } from "@/components/InfoModals";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorState, LoadingList } from "@/components/States";
@@ -18,10 +23,12 @@ import {
   sendBrowserPush, serverPushOnThisDevice, serverPushSupported,
 } from "@/lib/push";
 import { queryClient } from "@/lib/queryClient";
-import type { GirStatus, PushConfig, PushSubscriptionIn, PushTestOut, PushUnsubscribeIn, Settings } from "@/lib/types";
+import type { GirStatus, LiveState, PushConfig, PushSubscriptionIn, PushTestOut, PushUnsubscribeIn, Settings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** Web Push on this device: reminders and chat arrive even when 4Staff is fully closed. */
+void ACCENT_PRESETS;
+
+/** Web Push on this device: reminders arrive even when 4Staff is fully closed. */
 function ServerPush({ onPerm }: { onPerm: (p: NotificationPermission | "unsupported") => void }) {
   const online = useOnline();
   const supported = serverPushSupported();
@@ -57,7 +64,7 @@ function ServerPush({ onPerm }: { onPerm: (p: NotificationPermission | "unsuppor
       }
       void queryClient.invalidateQueries({ queryKey: ["push-config"] });
     } catch (e) {
-      if (!on) void dropServerSubscription(); // never leave a half-registered device behind
+      if (!on) void dropServerSubscription();
       if (e instanceof ApiError) notifyError(e);
       else toast.error("Przeglądarka nie pozwoliła włączyć powiadomień", { description: "Sprawdź uprawnienia strony i nie używaj trybu prywatnego." });
     } finally {
@@ -70,7 +77,7 @@ function ServerPush({ onPerm }: { onPerm: (p: NotificationPermission | "unsuppor
       <p className="text-sm font-semibold">Gdy 4Staff jest zamknięty</p>
       <p className="text-xs text-zinc-500" data-testid="settings-server-push-status">
         {!supported ? "Ta przeglądarka tego nie obsługuje. Na iPhonie dodaj 4Staff do ekranu głównego (iOS 16.4+) i otwórz go stamtąd."
-          : on ? `Włączone na tym urządzeniu (urządzeń na koncie: ${config.data?.devices ?? "…"}). Przypomnienia o zmianach i czat przyjdą nawet przy zamkniętej aplikacji.`
+          : on ? `Włączone na tym urządzeniu (urządzeń na koncie: ${config.data?.devices ?? "…"}). Przypomnienia o zmianach przyjdą nawet przy zamkniętej aplikacji.`
           : "Wyłączone na tym urządzeniu — powiadomienia działają tylko przy otwartej aplikacji."}
       </p>
       {supported && on !== null && (
@@ -88,14 +95,39 @@ function ServerPush({ onPerm }: { onPerm: (p: NotificationPermission | "unsuppor
 
 export default function SettingsPage() {
   const online = useOnline();
+  const navigate = useNavigate();
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const { signOut } = useClerk();
   const status = useGirStatus();
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [unreadChangelog, setUnreadChangelog] = useState<boolean>(() => hasUnreadChangelog());
   const settings = useSettings();
   const [draft, setDraft] = useState<Settings | null>(null);
   const [perm, setPerm] = useState(pushPermission());
+  const [loggingOut, setLoggingOut] = useState(false);
   useEffect(() => { if (settings.data) setDraft(settings.data); }, [settings.data]);
   const save = useApiMutation((s: Settings) => send<Settings>("PUT", "/settings", s), { success: () => "Zapisano ustawienia", invalidate: [["settings"]] });
-  const disconnect = useApiMutation(() => send<GirStatus>("DELETE", "/gir/connect"), { success: () => (status.data?.demo ? "Zakończono Tryb Demo" : "Odłączono GIR Staff — PIN usunięty") });
+  const disconnect = useApiMutation(async () => {
+    try {
+      await send<LiveState>("DELETE", "/live/manual");
+    } catch {
+      // ignore if offline or already empty
+    }
+    return send<GirStatus>("DELETE", "/gir/connect");
+  }, { success: () => (status.data?.demo ? "Zakończono Tryb Demo" : "Odłączono GIR Staff — PIN usunięty"), invalidate: [["live"]] });
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await send<LiveState>("DELETE", "/live/manual");
+    } catch {
+      // Never block logout if the network is unavailable
+    } finally {
+      queryClient.clear();
+      void signOut();
+    }
+  };
 
   if (settings.isError) return <ErrorState error={settings.error} onRetry={() => void settings.refetch()} testId="settings-error" />;
   if (!draft || status.isPending) return <LoadingList rows={3} testId="settings-loading" />;
@@ -105,6 +137,7 @@ export default function SettingsPage() {
   const features = { ...DEFAULT_FEATURES, ...draft.features };
   const set = (patch: Partial<Settings>) => setDraft({ ...draft, ...patch });
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings.data);
+  const showXmasEgg = isDecemberNow();
 
   return (
     <div className="space-y-5">
@@ -141,12 +174,57 @@ export default function SettingsPage() {
       </section>
 
       <section className="ios-card space-y-3 rounded-3xl p-4">
-        <h2 className="font-bold">Kolor akcentu</h2>
-        <div className="flex flex-wrap gap-2.5" data-testid="settings-accent-presets">
-          {ACCENT_PRESETS.map((c) => (
-            <button key={c} type="button" aria-label={`Akcent ${c}`} onClick={() => set({ accent_color: c })} data-testid={`settings-accent-${c.slice(1)}`}
-              className={cn("size-9 rounded-full border-2 transition-transform duration-150 hover:scale-110", draft.accent_color === c ? "border-white" : "border-transparent")} style={{ backgroundColor: c }} />
-          ))}
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold">Kolor akcentu</h2>
+          {showXmasEgg && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !getChristmasLightsEnabled();
+                localStorage.setItem(XMAS_LIGHTS_STORAGE_KEY, next ? "1" : "0");
+                window.dispatchEvent(new Event(XMAS_LIGHTS_EVENT));
+                toast(next ? "🎄 Włączono lampki świąteczne!" : "❄️ Wyłączono lampki świąteczne");
+              }}
+              aria-label="Lampki świąteczne"
+              className="rounded-lg p-1 text-sm opacity-35 transition-all duration-200 hover:scale-110 hover:opacity-100 active:scale-95"
+            >
+              🎄
+            </button>
+          )}
+        </div>
+        <AccentColorWheel value={draft.accent_color} onChange={(hex) => set({ accent_color: hex })} />
+      </section>
+
+      <section className="ios-card space-y-2.5 rounded-3xl p-4" data-testid="settings-help-and-changelog">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold">Pomoc i nowości</h2>
+          <span className="font-mono text-[11px] text-zinc-500">v{LATEST_CHANGELOG_VERSION}</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="relative justify-start rounded-xl"
+            onClick={() => {
+              setChangelogOpen(true);
+              setUnreadChangelog(false);
+            }}
+            data-testid="settings-open-changelog"
+          >
+            <Sparkles className="size-4 text-accent-app" />
+            <span>Co nowego?</span>
+            {unreadChangelog && <span className="ml-auto size-2 rounded-full bg-accent-app" aria-hidden="true" />}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className="justify-start rounded-xl"
+            onClick={() => setGuideOpen(true)}
+            data-testid="settings-open-guide"
+          >
+            <BookOpen className="size-4 text-accent-app" />
+            <span>Instrukcja obsługi</span>
+          </Button>
         </div>
       </section>
 
@@ -164,7 +242,6 @@ export default function SettingsPage() {
         {([
           ["push_shift_reminder", "Przypomnienie przed zmianą"],
           ["push_schedule_diff", "Zmiany w grafiku"],
-          ["push_chat_messages", "Nowe wiadomości na czacie ekipy"],
           ["push_dispo_reminder", "Przypomnienie o wrzuceniu dyspo (nd 23:59)"],
         ] as const).map(([k, label]) => (
           <label key={k} className="flex items-center justify-between text-sm">{label}
@@ -200,11 +277,27 @@ export default function SettingsPage() {
       <section className="ios-card space-y-3 rounded-3xl p-4">
         <h2 className="font-bold">Konto</h2>
         <p className="text-sm text-zinc-400" data-testid="settings-gir-account">GIR Staff: {status.data?.demo ? "Tryb Demo" : status.data?.connected ? `${status.data.email}${status.data.employee_name ? ` (${status.data.employee_name})` : ""}` : "niepołączony"}</p>
+        {isAdminEmail(status.data?.email) && (
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full rounded-xl"
+            onClick={() => navigate("/admin")}
+            data-testid="settings-admin-link"
+          >
+            Otwórz Panel Admina
+          </Button>
+        )}
         {status.data?.connected && (
           <Button variant="outline" className="w-full" disabled={!online || disconnect.isPending} onClick={() => disconnect.mutate(undefined)} data-testid="settings-gir-disconnect"><Unlink className="size-4" /> {status.data.demo ? "Wyjdź z Trybu Demo" : "Odłącz GIR Staff"}</Button>
         )}
-        <Button variant="destructive" className="w-full" onClick={() => { queryClient.clear(); void signOut(); }} data-testid="settings-logout-button"><LogOut className="size-4" /> Wyloguj z 4Staff</Button>
+        <Button variant="destructive" className="w-full" disabled={loggingOut} onClick={() => void handleLogout()} data-testid="settings-logout-button">
+          {loggingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />} Wyloguj z 4Staff
+        </Button>
       </section>
+
+      <ChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
+      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   );
 }

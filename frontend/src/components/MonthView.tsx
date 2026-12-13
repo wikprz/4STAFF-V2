@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Copy, ImageDown, MapPin, NotebookPen, Star, Trash2, Users } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, ImageDown, MapPin, NotebookPen, Sparkles, Star, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,7 +12,7 @@ import { LiveCard } from "@/components/LiveShift";
 import { useApiMutation } from "@/hooks/useMe";
 import { useOnline } from "@/hooks/useOnline";
 import { apiGet, send } from "@/lib/api";
-import { CHOOSABLE_JOB_COLLEAGUES, CHOOSABLE_JOBS, colleagueAvatarSrc, colleagueName, computeBingoStats, dateKey, FIXED_COLLEAGUE_JOBS, fmtDateShort, fmtHM, fmtPLN, hhmm, initials, POLISH_MONTHS, SHIFT_MOODS } from "@/lib/format";
+import { CHOOSABLE_JOB_COLLEAGUES, CHOOSABLE_JOBS, colleagueAvatarSrc, colleagueName, computeBingoStats, dateKey, FIXED_COLLEAGUE_JOBS, fmtDateShort, fmtHM, fmtPLN, hhmm, initials, POLISH_MONTHS, SHIFT_BINGO_ITEMS, SHIFT_MOODS } from "@/lib/format";
 import { computeMetrics, overlapsOn, shortName, type MonthItem, type Person } from "@/lib/metrics";
 import type { ColleagueJobIn, ColleagueJobs, Favorites, GirAttendance, GirColleague, GirShiftDay, LiveOverrideIn, LiveState, Settings, ShiftNote } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -64,7 +64,7 @@ function mergeSameDay(list: MonthItem[]): ListItem[] {
       out[out.length - 1] = {
         ...parts[0]!, parts, start: parts[0]!.start, end: parts[parts.length - 1]!.end,
         job: parts.map((x) => x.job).filter(Boolean).join("/"), durationSec: parts.reduce((a, x) => a + x.durationSec, 0),
-        pay: parts.reduce((a, x) => a + x.pay, 0), edited: parts.some((x) => x.edited),
+        pay: parts.reduce((a, x) => a + x.pay, 0), edited: parts.some((x) => x.edited), isManual: parts.some((x) => x.isManual),
       };
     } else out.push(it);
   }
@@ -102,8 +102,8 @@ export interface JobTag { job: string; color: string; source: "shared" | "fixed"
 const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 const JOB_FALLBACK: Record<string, string> = { "1 MGR": "#0A84FF", "3 RUN": "#FF9F0A", "7 SER": "#D4C21A", "8 KIT": "#C00000" };
 
-function ColleaguesDialog({ day, endpoint, onClose, selfId, favorites, favEnabled, canPickJobs, myShiftDays, people }: {
-  day: string | null; endpoint: string; onClose: () => void; selfId?: number | null; favorites: Set<number>; favEnabled: boolean; canPickJobs: boolean; myShiftDays: GirShiftDay[]; people: Person[];
+function ColleaguesDialog({ day, endpoint, note, onClose, selfId, favorites, favEnabled, canPickJobs, myShiftDays, people }: {
+  day: string | null; endpoint: string; note?: ShiftNote; onClose: () => void; selfId?: number | null; favorites: Set<number>; favEnabled: boolean; canPickJobs: boolean; myShiftDays: GirShiftDay[]; people: Person[];
 }) {
   const qc = useQueryClient();
   const q = useQuery(colleaguesQuery(day, endpoint));
@@ -149,18 +149,71 @@ function ColleaguesDialog({ day, endpoint, onClose, selfId, favorites, favEnable
     return me(a) - me(b) || fav(a) - fav(b) || String(a.ShiftStart ?? "").localeCompare(String(b.ShiftStart ?? "")) || colleagueName(a).localeCompare(colleagueName(b), "pl");
   }), [q.data, selfId, favorites, favEnabled]);
   const favCount = favEnabled ? list.filter((c) => c.Id !== selfId && favorites.has(c.Id)).length : 0;
+
+  const noteMood = note ? SHIFT_MOODS.find((m) => m.id === note.mood) : undefined;
+  const bingoStats = useMemo(() => (note ? computeBingoStats(note.bingo) : { lines: 0, bestLine: 0, nums: [], winning: new Set<number>() }), [note]);
+  const markedSet = useMemo(() => new Set(bingoStats.nums), [bingoStats.nums]);
+  const hasAnyMarkedBingo = useMemo(() => (note?.bingo ?? []).some((n) => n !== 25), [note]);
+
   return (
     <Dialog open={!!day} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="ios-card sm:max-w-md" data-testid="colleagues-dialog">
+      <DialogContent className="ios-card max-h-[85dvh] w-[calc(100vw-1.5rem)] overflow-x-hidden overflow-y-auto sm:max-w-lg" data-testid="colleagues-dialog">
         <DialogHeader>
           <DialogTitle>Kto pracuje</DialogTitle>
           <DialogDescription>{day ? fmtDateShort(day) : ""}{q.data ? ` • ${list.length} ${list.length === 1 ? "osoba" : "osób"}` : ""}{favCount > 0 ? ` • ★ ${favCount}` : ""}</DialogDescription>
         </DialogHeader>
+
+        {note && (noteMood || note.tags.length > 0 || hasAnyMarkedBingo || note.text) && (
+          <div className="min-w-0 space-y-2.5 rounded-2xl border border-white/[0.08] bg-black/40 p-2.5 sm:p-3">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold tracking-wider text-accent-app uppercase">
+              <span className="flex items-center gap-1.5"><Sparkles className="size-3.5" /> Notatka i Shift Bingo</span>
+              {bingoStats.lines > 0 ? (
+                <span className="text-ios-green">🎉 Bingo ×{bingoStats.lines}</span>
+              ) : hasAnyMarkedBingo ? (
+                <span className="text-zinc-400">🎯 {bingoStats.nums.filter((n) => n !== 25).length}/48</span>
+              ) : null}
+            </div>
+            {(noteMood || note.tags.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {noteMood && <span className={cn("rounded-full border px-2 py-0.5 font-semibold", noteMood.cls)}>{noteMood.emoji} {noteMood.label}</span>}
+                {note.tags.map((t) => <span key={t} className="rounded-full bg-accent-soft px-2 py-0.5 font-medium text-accent-app">{t}</span>)}
+              </div>
+            )}
+            {note.text && (
+              <p className="rounded-xl bg-white/[0.04] px-3 py-2 text-sm break-words whitespace-pre-wrap text-zinc-200">{note.text}</p>
+            )}
+            {hasAnyMarkedBingo && (
+              <div className="grid grid-cols-7 gap-0.5 sm:gap-1" role="grid" aria-label="Plansza Shift Bingo (podgląd)">
+                {SHIFT_BINGO_ITEMS.map((cell) => {
+                  const marked = markedSet.has(cell.num);
+                  const win = bingoStats.winning.has(cell.num);
+                  return (
+                    <div
+                      key={cell.num}
+                      title={cell.label}
+                      className={cn(
+                        "flex min-h-[52px] items-center justify-center overflow-hidden rounded-md border p-0.5 text-center text-[7px] leading-[1.08] font-semibold break-words hyphens-auto select-none sm:aspect-square sm:min-h-0 sm:rounded-xl sm:p-1 sm:text-[9px] sm:leading-tight",
+                        win
+                          ? "border-yellow-400/80 bg-yellow-500/25 text-yellow-100 shadow-[0_0_8px_rgba(250,204,21,0.2)]"
+                          : marked
+                            ? "border-accent-app/80 bg-accent-app/25 text-white"
+                            : "border-white/[0.06] bg-white/[0.02] text-zinc-500",
+                      )}
+                    >
+                      <span>{cell.isFree ? "FREE" : cell.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {q.isError ? <ErrorState error={q.error} onRetry={() => void q.refetch()} testId="colleagues-error" />
           : q.isPending ? <LoadingList rows={3} testId="colleagues-loading" />
           : list.length === 0 ? <EmptyState title="Brak danych o ekipie na ten dzień" testId="colleagues-empty" />
           : (
-            <ul className="max-h-[60vh] space-y-2 overflow-y-auto" data-testid="colleagues-list">
+            <ul className="max-h-[45vh] space-y-2 overflow-y-auto" data-testid="colleagues-list">
               {list.map((c) => {
                 const isMe = !!selfId && c.Id === selfId, isFav = favEnabled && !isMe && favorites.has(c.Id), name = colleagueName(c);
                 const hiddenNoAlias = !!c.Hidden && !c.Alias;
@@ -252,10 +305,16 @@ export default function MonthView(p: Props) {
   const setOv = useApiMutation(({ day, body }: { day: string; body: LiveOverrideIn; msg: string }) => send<LiveState>("PUT", `/live/overrides/${day}`, body),
     { success: (_d, v) => v.msg, invalidate: [["live"]] });
   const delOv = useApiMutation(({ day }: { day: string; msg: string }) => send<LiveState>("DELETE", `/live/overrides/${day}`), { success: (_d, v) => v.msg, invalidate: [["live"]] });
+  const delManual = useApiMutation((day: string) => send<LiveState>("DELETE", `/live/manual/${day}`), { success: () => "Usunięto dodaną zmianę", invalidate: [["live"]] });
   const m = useMemo(
-    () => computeMetrics(year, month, p.attendance, p.shiftDays, p.hidePay ? 0 : p.rate, { settings: p.settings, nowMs: now, overrides }),
+    () => computeMetrics(year, month, p.attendance, p.shiftDays, p.hidePay ? 0 : p.rate, {
+      settings: p.settings,
+      nowMs: now,
+      overrides,
+      manualShifts: own ? p.live?.manual : undefined,
+    }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [year, month, p.attendance, p.shiftDays, p.rate, p.hidePay, p.settings, overrides, Math.floor(now / 60000)],
+    [year, month, p.attendance, p.shiftDays, p.rate, p.hidePay, p.settings, overrides, own ? p.live?.manual : undefined, Math.floor(now / 60000)],
   );
   const shift = (d: number) => {
     const t = new Date(year, month + d, 1);
@@ -307,11 +366,21 @@ export default function MonthView(p: Props) {
           <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">Zaplanowane</p>
           <p className="mt-1 font-mono text-2xl font-bold text-accent-app font-tabular" data-testid={`${pfx}-planned-hours`}>{hrs(m.plannedSeconds)}</p>
           <p className="text-xs text-zinc-400">{pay(m.plannedPay)}</p>
+          {m.manualPlannedSeconds > 0 && (
+            <p className="mt-1 text-[10px] font-bold text-ios-green font-tabular" data-testid={`${pfx}-planned-manual-plus`}>
+              +{hrs(m.manualPlannedSeconds)}{!p.hidePay && m.manualPlannedPay > 0 ? ` (+${pay(m.manualPlannedPay)})` : ""} dodanych
+            </p>
+          )}
         </div>
         <div className="ios-card col-span-2 flex items-center justify-between rounded-3xl p-4" data-testid={`${pfx}-total-card`}>
           <div>
             <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">Razem w miesiącu</p>
             <p className="font-mono text-sm text-zinc-300 font-tabular">{hrs(m.workedSeconds + m.plannedSeconds)}</p>
+            {m.manualPlannedSeconds > 0 && (
+              <p className="mt-0.5 text-[11px] font-semibold text-ios-green font-tabular" data-testid={`${pfx}-total-manual-plus`}>
+                w tym +{hrs(m.manualPlannedSeconds)} z dodanych zmian{!p.hidePay && m.manualPlannedPay > 0 ? ` (+${pay(m.manualPlannedPay)})` : ""}
+              </p>
+            )}
             {!p.hidePay && m.extraPay !== 0 && (
               <p className="mt-1 text-[11px] text-zinc-500">
                 {m.bonusZl > 0 && `premia +${fmtPLN(m.bonusZl)} `}{m.groszkiZl > 0 && `groszki +${fmtPLN(m.groszkiZl)} `}{m.medicoverDeduction > 0 && `Medicover −${fmtPLN(m.medicoverDeduction)}`}
@@ -356,13 +425,14 @@ export default function MonthView(p: Props) {
             </li>
           ) : (
             <li key={i.key} className="flex items-stretch gap-2" data-testid={`${pfx}-item-${i.type}`}>
-              <button type="button" disabled={!p.canSeeColleagues} onClick={() => setDay(i.dateKey)}
-                className={cn("ios-card flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-3.5 text-left transition-colors duration-150", p.canSeeColleagues && "hover:bg-ios-card-hover", i.type === "missed" && "opacity-50")}>
+              <button type="button" disabled={!p.canSeeColleagues && !i.isManual} onClick={() => setDay(i.dateKey)}
+                className={cn("ios-card flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-3.5 text-left transition-colors duration-150", (p.canSeeColleagues || i.isManual) && "hover:bg-ios-card-hover", i.isManual && "border-ios-green/30 bg-ios-green/[0.04]", i.type === "missed" && "opacity-50")}>
                 <span className="flex h-10 w-1 shrink-0 flex-col overflow-hidden rounded-full">
-                  {(i.parts ?? [i]).map((x) => <span key={x.key} className="flex-1" style={{ backgroundColor: i.type === "worked" ? "#30D158" : x.jobColor }} />)}
+                  {(i.parts ?? [i]).map((x) => <span key={x.key} className="flex-1" style={{ backgroundColor: i.type === "worked" || x.isManual ? "#30D158" : x.jobColor }} />)}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-zinc-400">{fmtDateShort(i.dateKey)}{i.job && ` · ${i.job}`}{i.type === "missed" && " · minęła"}
+                    {i.isManual && <span className="ml-1.5 rounded border border-ios-green/35 bg-ios-green/20 px-1.5 py-0.5 text-[10px] font-extrabold text-ios-green" data-testid={`${pfx}-item-manual-badge-${i.dateKey}`}>+ DODANA</span>}
                     {i.edited && <span className="ml-1.5 rounded border border-ios-orange/30 bg-ios-orange/20 px-1.5 py-0.5 text-[10px] font-bold text-ios-orange">skorygowano</span>}</p>
                   <p className={cn("font-mono font-bold font-tabular", i.parts ? "text-base" : "text-lg")} data-testid={`${pfx}-item-time-${i.dateKey}`}>{i.parts ? i.parts.map((x) => `${x.start}–${x.end}`).join("/") : `${i.start}–${i.end}`}</p>
                   {i.unit && <p className="flex items-center gap-1 truncate text-[11px] text-zinc-500"><MapPin className="size-3" />{i.unit}</p>}
@@ -375,15 +445,15 @@ export default function MonthView(p: Props) {
                   {noteMap.get(i.dateKey) && <NoteBadge note={noteMap.get(i.dateKey)!} testId={`${pfx}-note-badge-${i.dateKey}`} />}
                 </div>
                 <div className="text-right">
-                  <p className={cn("font-mono text-sm font-semibold font-tabular", i.type === "worked" ? "text-ios-green" : "text-zinc-200")}>{hrs(i.durationSec)}</p>
+                  <p className={cn("font-mono text-sm font-semibold font-tabular", i.type === "worked" || i.isManual ? "text-ios-green" : "text-zinc-200")}>{i.isManual ? `+${hrs(i.durationSec)}` : hrs(i.durationSec)}</p>
                   {i.breakSec > 0 && <p className="text-[10px] text-zinc-500">przerwa {Math.round(i.breakSec / 60)} min</p>}
-                  {i.type !== "missed" && <p className="text-[11px] text-zinc-500">{pay(i.pay)}</p>}
+                  {i.type !== "missed" && <p className={cn("text-[11px]", i.isManual ? "font-semibold text-ios-green/90" : "text-zinc-500")}>{i.isManual && !p.hidePay ? `+${pay(i.pay)}` : pay(i.pay)}</p>}
                 </div>
                 {p.canSeeColleagues && <Users className="size-4 shrink-0 text-zinc-600" />}
               </button>
               {own && i.type === "planned" && (
-                <button type="button" aria-label={`Usuń zmianę ${i.dateKey} (nieobecność)`} title="Usuń zmianę (nieobecność)" disabled={!online || setOv.isPending}
-                  onClick={() => setOv.mutate({ day: i.dateKey, body: { absent: true, start_time: i.origStart ?? i.start, end_time: i.origEnd ?? i.end }, msg: `Usunięto zmianę z dnia ${fmtDateShort(i.dateKey)}` })}
+                <button type="button" aria-label={i.isManual ? `Usuń dodaną zmianę ${i.dateKey}` : `Usuń zmianę ${i.dateKey} (nieobecność)`} title={i.isManual ? "Usuń dodaną zmianę" : "Usuń zmianę (nieobecność)"} disabled={!online || setOv.isPending || delManual.isPending}
+                  onClick={() => (i.isManual ? delManual.mutate(i.dateKey) : setOv.mutate({ day: i.dateKey, body: { absent: true, start_time: i.origStart ?? i.start, end_time: i.origEnd ?? i.end }, msg: `Usunięto zmianę z dnia ${fmtDateShort(i.dateKey)}` }))}
                   data-testid={`${pfx}-remove-${i.dateKey}`}
                   className="flex w-11 shrink-0 items-center justify-center rounded-2xl border border-ios-red/30 bg-ios-red/10 text-ios-red transition-colors duration-150 hover:bg-ios-red/25">
                   <Trash2 className="size-4" />
@@ -399,7 +469,7 @@ export default function MonthView(p: Props) {
           ))}
         </ul>
       )}
-      {p.canSeeColleagues && <ColleaguesDialog day={day} endpoint={endpoint} onClose={() => setDay(null)} selfId={p.selfId} favorites={favSet} favEnabled={own && p.favorites !== undefined} canPickJobs={own} myShiftDays={p.shiftDays} people={p.overlapPeople ?? []} />}
+      {p.canSeeColleagues && <ColleaguesDialog day={day} endpoint={endpoint} note={day ? noteMap.get(day) : undefined} onClose={() => setDay(null)} selfId={p.selfId} favorites={favSet} favEnabled={own && p.favorites !== undefined} canPickJobs={own} myShiftDays={p.shiftDays} people={p.overlapPeople ?? []} />}
       {own && (
         <>
           <Wrapped year={year} month={month} metrics={m} selfId={p.selfId ?? null} notes={p.notes ?? []} />

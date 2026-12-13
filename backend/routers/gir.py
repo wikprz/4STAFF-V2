@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-
+from lib.schedule_diff import archive_and_merge_history, detect
 from lib.audit import write_audit
 from lib.auth import current_member
 from lib.context import now_iso
@@ -112,11 +112,14 @@ async def disconnect(member: dict = Depends(current_member)):
 
 @router.get("/data", response_model=GirData)
 async def data(date_from: str | None = Query(default=None, pattern=DATE_Q), member: dict = Depends(current_member)):
-    if not date_from:
-        t = date.fromisoformat(today_iso())
-        y, m = (t.year, t.month - 1) if t.month > 1 else (t.year - 1, 12)
-        date_from = f"{y}-{m:02d}-01"
     uid = member["user_id"]
+    if not date_from:
+        has_archive = await db.shift_history_attendance.find_one({"user_id": uid}, {"_id": 1})
+        if has_archive:
+            cutoff = date.fromisoformat(today_iso()) - timedelta(days=14)
+            date_from = cutoff.isoformat()
+        else:
+            date_from = "2020-01-01"
     acc = await _acc(uid)
     if acc and acc.get("demo"):
         pending = await db.schedule_diffs.find_one({"user_id": uid}, {"_id": 0}) or {}
@@ -127,9 +130,11 @@ async def data(date_from: str | None = Query(default=None, pattern=DATE_Q), memb
         gir.gir_call(uid, "GET", gir.ATTENDANCE_URL, params={"dateFrom": f"{date_from}T00:00:00.000Z"}),
         gir.get_account(uid),
     )
-    shift_days = shifts if isinstance(shifts, list) else []
+    raw_shift_days = shifts if isinstance(shifts, list) else []
+    raw_attendance = attendance if isinstance(attendance, list) else []
+    shift_days, merged_attendance = await archive_and_merge_history(uid, raw_shift_days, raw_attendance)
     diffs, detected_at = await detect(uid, shift_days)
-    out = GirData(shift_days=shift_days, attendance=attendance if isinstance(attendance, list) else [],
+    out = GirData(shift_days=shift_days, attendance=merged_attendance,
                   employee_name=(acc or {}).get("employee_name", ""), fetched_at=now_iso(), schedule_diffs=diffs, diffs_detected_at=detected_at)
     await sync_shared_schedule(uid, out.employee_name, out.shift_days, out.attendance)
     return out
@@ -243,3 +248,4 @@ async def colleagues(day: str = Query(pattern=DATE_Q), member: dict = Depends(cu
         await _remember_names(res)
 
     return res
+

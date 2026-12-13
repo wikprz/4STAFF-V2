@@ -1,5 +1,5 @@
 // Live shift card 1:1 with the original renderLiveShiftBanner(): live hour corrections, "Nie idę",
-// hand-added shifts ("+ Dodaj do kafelka"), note preview and "Razem z …" chips.
+// hand-added shifts ("+ Dodaj do kafelka" / "DODATKOWA ZMIANA"), note preview and "Razem z …" chips.
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,14 +24,20 @@ const chip = "rounded-lg border px-2 py-1 text-[11px] font-bold whitespace-nowra
 /** Original LIVE card selection: running (incl. 12h "nalicza" after the planned end until GIR records it) or the next one. */
 function pickLive(shiftDays: GirShiftDay[], attendance: GirAttendance[], live: LiveState | undefined, own: boolean, today: string, now: number) {
   const worked = new Set(attendance.map((r) => dateKey(r.BusinessDate || r.EntryDate)));
+  const scheduled = new Set(
+    shiftDays
+      .filter((d) => Array.isArray(d.Shifts) && d.Shifts.length > 0)
+      .map((d) => dateKey(d.BusinessDate)),
+  );
   const ov = new Map((own ? live?.overrides ?? [] : []).map((o) => [o.date, o]));
   const sources: { day: string; id: string; s: string; e: string; job: string; color: string; manual: boolean }[] = [];
   for (const d of shiftDays) for (const s of d.Shifts ?? [])
     sources.push({ day: dateKey(d.BusinessDate), id: String(s.Id), s: s.StartDate, e: s.EndDate, job: s.JobAbbr || s.JobDescription || "ZMIANA", color: s.JobColor || "#8B2CF5", manual: false });
   if (own) for (const m of live?.manual ?? []) {
-    if (worked.has(m.date)) continue; // GIR recorded the day → the hand-added shift has done its job
+    // GIR recorded attendance or an official shift on that day → the hand-added shift is no longer needed
+    if (worked.has(m.date) || scheduled.has(m.date)) continue;
     const ts = shiftTimestamps(m.date, m.start_time, m.end_time);
-    if (ts) sources.push({ day: m.date, id: `manual-${m.date}`, s: `${m.date}T${m.start_time}:00`, e: new Date(ts.endMs).toISOString(), job: m.label || "ZMIANA", color: "#30D158", manual: true });
+    if (ts) sources.push({ day: m.date, id: `manual-${m.date}`, s: `${m.date}T${m.start_time}:00`, e: new Date(ts.endMs).toISOString(), job: `DODANA · ${m.label || "ZASTĘPSTWO"}`, color: "#30D158", manual: true });
   }
   let active: LiveItem | null = null, next: LiveItem | null = null, absentToday: LiveItem | null = null;
   const all: LiveItem[] = [];
@@ -54,7 +60,6 @@ function pickLive(shiftDays: GirShiftDay[], attendance: GirAttendance[], live: L
   all.sort((a, b) => a.startMs - b.startMs);
   for (const item of all) {
     const recorded = worked.has(item.dateKey);
-    // "nalicza" only after the LAST shift of the day (two shifts: the first one simply ends, the second takes over).
     const last = !all.some((x) => x !== item && x.dateKey === item.dateKey && x.startMs >= item.endMs);
     item.isOvertime = last && !recorded && item.startMs <= now && now >= item.endMs && now - item.endMs <= 12 * 3600_000;
     if (!recorded && ((item.startMs <= now && item.endMs > now) || item.isOvertime)) {
@@ -142,7 +147,6 @@ export function LiveCard(p: {
       {(multi ? parts : [target]).map((x) => <span key={x.id} className="rounded px-1.5 py-0.5 text-[10px] font-bold text-white uppercase" style={{ backgroundColor: x.jobColor }}>{x.job}</span>)}
     </div>
   );
-  // Two shifts on one day: each part + the break between them (current part highlighted).
   const partsRow = multi && (
     <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid="live-day-parts">
       {parts.map((x, i) => {

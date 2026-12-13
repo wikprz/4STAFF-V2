@@ -88,6 +88,24 @@ async def _once(key: str) -> bool:
         return False
 
 
+# ---------- admin broadcast ----------
+async def broadcast_admin_notification(title: str, body: str, tag: str = "info", exclude_uid: str | None = None) -> int:
+    """Broadcast an admin announcement via Web Push to all subscribed users."""
+    targets = set(await db.push_subscriptions.distinct("user_id"))
+    if exclude_uid:
+        targets.discard(exclude_uid)
+    push_tag = f"4staff-admin-{tag or 'info'}"
+    total_sent = 0
+    for uid in targets:
+        if not uid:
+            continue
+        try:
+            total_sent += await send_to_user(str(uid), title, body, push_tag, "/")
+        except Exception:
+            logger.exception("admin broadcast push failed for %s", uid)
+    return total_sent
+
+
 # ---------- chat ----------
 async def notify_chat(msg: dict) -> None:
     """New chat message → push to everyone who can read that channel (team: all, friends: who saved the sender's code)."""

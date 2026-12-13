@@ -23,7 +23,7 @@ try:  # launched as `backend.server` (the default)
 except ModuleNotFoundError:  # launched from inside backend/ as `server`
     from clerk_auth import clerk_router, require_user  # noqa: F401
 
-from routers import gir, live, notes, push, social
+from routers import admin, gir, live, notes, push, social
 
 APP_VERSION = "2.0.0"
 
@@ -98,6 +98,9 @@ api_router.include_router(social.router)
 api_router.include_router(notes.router)
 api_router.include_router(push.router)
 api_router.include_router(live.router)
+api_router.include_router(admin.router)
+api_router.include_router(admin.changelog_router)
+api_router.include_router(admin.notifications_router)
 
 app.add_middleware(
     CORSMiddleware,

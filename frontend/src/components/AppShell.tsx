@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { UserButton } from "@clerk/react";
 import { CalendarClock, ClipboardList, Settings2, Users, Wifi, WifiOff } from "lucide-react";
+import ChristmasLights from "@/components/ChristmasLights";
 import OfflineBanner from "@/components/OfflineBanner";
 import { useOnline } from "@/hooks/useOnline";
 import { useApplyTheme, useGirData, useGirStatus, useSettings } from "@/hooks/useMe";
@@ -14,6 +16,21 @@ const NAV = [
   { to: "/ustawienia", label: "Ustawienia", icon: Settings2, id: "settings" },
 ];
 
+export const XMAS_LIGHTS_STORAGE_KEY = "4staff_xmas_lights";
+export const XMAS_LIGHTS_EVENT = "4staff:xmas-lights-toggle";
+
+export function isDecemberNow(): boolean {
+  return new Date().getMonth() === 11;
+}
+
+export function getChristmasLightsEnabled(): boolean {
+  try {
+    return localStorage.getItem(XMAS_LIGHTS_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const online = useOnline();
   const status = useGirStatus();
@@ -22,8 +39,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const girData = useGirData(!!status.data?.connected);
   useReminders(girData.data, settings.data);
 
+  const [lightsOn, setLightsOn] = useState<boolean>(() => getChristmasLightsEnabled());
+
+  useEffect(() => {
+    const sync = () => setLightsOn(getChristmasLightsEnabled());
+    window.addEventListener(XMAS_LIGHTS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(XMAS_LIGHTS_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
   return (
     <div className="min-h-dvh bg-ios-bg">
+      {lightsOn && <ChristmasLights />}
       <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-ios-bg/80 backdrop-blur-xl">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2.5" data-testid="brand-logo">

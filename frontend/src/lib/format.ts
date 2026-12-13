@@ -60,7 +60,7 @@ export function buildTypeCode(kind: RequestKind, time: string, start: string, en
 export function decodeTypeOfRequest(code: string): string {
   const c = String(code || "").trim();
   if (c === "11111") return "Pracuj";
-  if (c === "00000") return "`Nie pracuj";
+  if (c === "00000") return "Nie pracuj";
   if (c.startsWith("<") && c.length >= 5) return `Nie przed ${c.slice(1, 3)}:${c.slice(3, 5)}`;
   if (c.startsWith(">") && c.length >= 5) return `Nie po ${c.slice(1, 3)}:${c.slice(3, 5)}`;
   if (c.startsWith("$") && c.length >= 9) return `Zmiana ${c.slice(1, 3)}:${c.slice(3, 5)} – ${c.slice(5, 7)}:${c.slice(7, 9)}`;
@@ -125,7 +125,6 @@ export function initials(name: string): string {
 export function newClientKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
-
 
 export const SHIFT_MOODS: { id: MoodId; emoji: string; label: string; cls: string }[] = [
   { id: "chill", emoji: "😎", label: "Zajebiście", cls: "bg-ios-green/15 text-ios-green border-ios-green/30" },
